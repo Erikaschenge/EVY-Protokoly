@@ -211,8 +211,22 @@ export function summarize(p: ProtocolInstance): ProtocolSummary {
     status: p.status,
     nok: nokCount(p),
     protocolNumber: p.protocolNumber || '',
+    groupId: p.templateSnapshot?.groupId,
+    approval: p.templateSnapshot?.header.approval || 'none',
+    returned: p.status === 'in_progress' && !!p.returnNote ? true : undefined,
     updatedAt: p.updatedAt,
   };
+}
+
+/** Kontrolné body TK protokolu (rozbalené polia). Prázdne, ak protokol nevyžaduje potvrdenie bodov. */
+export function inspectionFields(t: Template): FieldDef[] {
+  return t.header.approval === 'points' ? fieldsFor(t).filter((f) => f.inspectionPoint) : [];
+}
+
+/** Kontrolné body TK, ktoré ešte kontrolór nepotvrdil. */
+export function unconfirmedInspections(p: Pick<ProtocolInstance, 'templateSnapshot' | 'inspections'>): FieldDef[] {
+  if (!p.templateSnapshot) return [];
+  return inspectionFields(p.templateSnapshot).filter((f) => !p.inspections?.[f.id]);
 }
 
 const formatDate = (v: string) => {
@@ -254,6 +268,8 @@ export function validateTemplate(t: Template): string[] {
   if (!t.code.trim()) errors.push('Vyplňte kód protokolu.');
   if (!t.name.trim()) errors.push('Vyplňte názov protokolu.');
   if (t.status === 'active' && !t.fields.length) errors.push('Aktívny protokol musí mať aspoň jeden bod.');
+  if (t.header.approval === 'points' && t.fields.length && !t.fields.some((f) => f.inspectionPoint))
+    errors.push('Pri schvaľovaní „kontrolné body TK“ označte aspoň jeden bod ako kontrolný bod TK.');
   const seen = new Set<string>();
   t.fields.forEach((f, i) => {
     const where = `Bod ${i + 1}${f.label ? ` „${f.label}“` : ''}`;

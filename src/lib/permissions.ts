@@ -1,0 +1,100 @@
+import type { AppUser, Role } from '../types';
+
+export const ROLE_LABEL: Record<Role, string> = {
+  worker: 'Pracovník',
+  foreman: 'Majster',
+  head_foreman: 'Hlavný majster',
+  inspector: 'Kontrolór TK',
+  project_manager: 'Projektový manažér',
+  tpv: 'Pracovník TPV',
+  admin: 'Administrátor',
+};
+export const ROLES = Object.keys(ROLE_LABEL) as Role[];
+
+export type Permission =
+  | 'protocol.fill'
+  | 'protocol.close'
+  | 'protocol.reopen'
+  | 'protocol.add'
+  | 'protocol.delete'
+  | 'protocol.approve'
+  | 'set.manage'
+  | 'set.delete'
+  | 'template.manage'
+  | 'finding.create'
+  | 'finding.fix'
+  | 'finding.assign'
+  | 'finding.verify'
+  | 'finding.edit'
+  | 'finding.assess'
+  | 'finding.delete'
+  | 'reports.export'
+  | 'readiness.view'
+  | 'groups.all'
+  | 'users.manage';
+
+export const PERMISSION_LABEL: Record<Permission, string> = {
+  'protocol.fill': 'Vypĺňať protokoly',
+  'protocol.close': 'Uzatvárať protokoly',
+  'protocol.reopen': 'Znovu otvárať uzatvorené protokoly',
+  'protocol.add': 'Pridávať protokoly do súpravy',
+  'protocol.delete': 'Odstraňovať protokoly',
+  'protocol.approve': 'Schvaľovať protokoly a kontrolné body TK',
+  'set.manage': 'Zakladať a upravovať zákazky a súpravy',
+  'set.delete': 'Odstraňovať zákazky',
+  'template.manage': 'Spravovať šablóny, sprievodky a balíky',
+  'finding.create': 'Nahlasovať chyby',
+  'finding.fix': 'Opravovať chyby (popis opravy, fotky)',
+  'finding.assign': 'Prideľovať opravy chýb',
+  'finding.verify': 'Potvrdiť odstránenie chyby / vrátiť na opravu',
+  'finding.edit': 'Upravovať údaje chýb',
+  'finding.assess': 'Technické posúdenie a návrh riešenia',
+  'finding.delete': 'Odstraňovať chyby',
+  'reports.export': 'Sťahovať reporty',
+  'readiness.view': 'Vidieť pripravenosť súprav na odovzdanie',
+  'groups.all': 'Vidieť všetky pracovné skupiny',
+  'users.manage': 'Spravovať používateľov a roly',
+};
+
+const WORKER: Permission[] = ['protocol.fill', 'protocol.close', 'finding.create', 'finding.fix'];
+const FOREMAN: Permission[] = [...WORKER, 'protocol.reopen', 'protocol.add', 'finding.assign', 'finding.edit'];
+const HEAD_FOREMAN: Permission[] = [...FOREMAN, 'protocol.delete', 'finding.delete', 'reports.export', 'readiness.view', 'groups.all'];
+
+/** Matica oprávnení. Zmena oprávnení je len úprava tohto zoznamu. */
+export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
+  worker: WORKER,
+  foreman: FOREMAN,
+  head_foreman: HEAD_FOREMAN,
+  inspector: ['finding.create', 'finding.verify', 'protocol.approve', 'groups.all'],
+  project_manager: ['finding.create', 'reports.export', 'readiness.view', 'groups.all'],
+  tpv: [
+    'set.manage',
+    'set.delete',
+    'protocol.add',
+    'protocol.delete',
+    'template.manage',
+    'finding.create',
+    'finding.edit',
+    'finding.assess',
+    'reports.export',
+    'groups.all',
+  ],
+  admin: Object.keys(PERMISSION_LABEL) as Permission[],
+};
+
+export function can(user: AppUser | null | undefined, permission: Permission): boolean {
+  return !!user && user.active && !!ROLE_PERMISSIONS[user.role]?.includes(permission);
+}
+
+/** Vidí používateľ všetky pracovné skupiny? Používateľ bez priradenej skupiny vidí všetko. */
+export function seesAllGroups(user: AppUser | null | undefined): boolean {
+  return can(user, 'groups.all') || !user?.groupIds?.length;
+}
+
+/** Patrí záznam s danou skupinou do pohľadu používateľa? Záznam bez skupiny vidí každý. */
+export function inMyGroups(user: AppUser | null | undefined, groupId: string | undefined): boolean {
+  return !groupId || seesAllGroups(user) || !!user?.groupIds?.includes(groupId);
+}
+
+/** Roly, ktorým možno prideliť opravu chyby. */
+export const ASSIGNABLE_ROLES: Role[] = ['worker', 'foreman', 'head_foreman'];
