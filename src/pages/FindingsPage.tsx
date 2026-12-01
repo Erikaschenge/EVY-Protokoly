@@ -5,37 +5,49 @@ import { Shell } from '../components/Shell';
 import { DebouncedText, ErrorBox, Lightbox, Notice, NotFound } from '../components/ui';
 import { errorMessage } from '../lib/errors';
 import { useAction, useAsync } from '../lib/hooks';
-import { requireWorker } from '../lib/worker';
-import { findingRepo, trainsetRepo } from '../repository';
-import type { Finding, FindingPriority, FindingStatus } from '../types';
+import { FINDING_CATEGORIES, FINDING_STATUS_LABEL, isFindingDone, PRIORITY_LABEL } from '../lib/labels';
+import { ASSIGNABLE_ROLES, inMyGroups, ROLE_LABEL } from '../lib/permissions';
+import { requirePermission, requireUser, useCan, useSession } from '../lib/session';
+import { refreshTasks } from '../lib/taskStore';
+import { findingRepo, groupRepo, trainsetRepo, userRepo, type NewFindingInput } from '../repository';
+import type { Finding, FindingHistoryEntry, FindingPriority, FindingStatus, Trainset, WorkGroup } from '../types';
 
-const statusLabel: Record<FindingStatus, string> = {
-  new: 'Nové',
-  assigned: 'Pridelené',
-  fixed: 'Odstránené pracovníkom',
-  rejected: 'Vrátené na opravu',
-  verified: 'Overené kontrolórom',
-  closed: 'Uzatvorené',
+const HISTORY_LABEL: Record<FindingHistoryEntry['action'], string> = {
+  ...FINDING_STATUS_LABEL,
+  created: 'Vytvorené',
+  edited: 'Upravené údaje',
+  assessed: 'Technické posúdenie',
+  reassigned: 'Zmena pridelenia',
+  verified: 'Overené',
 };
-const priorityLabel: Record<FindingPriority, string> = { critical: 'Kritická', high: 'Vysoká', medium: 'Stredná', low: 'Nízka' };
-const categories = ['Interiér', 'Exteriér', 'Podvozok', 'Brzdy', 'Elektrická výzbroj', 'Klimatizácia', 'Dvere', 'WC', 'Stanovište', 'Dokumentácia', 'Iné'];
-const isDone = (s: FindingStatus) => s === 'verified' || s === 'closed';
 
 export function FindingsPage() {
   const n = useNavigate();
-  const data = useAsync(() => Promise.all([findingRepo.list(), trainsetRepo.list()]), []);
+  const user = useSession();
+  const can = useCan();
+  const data = useAsync(() => Promise.all([findingRepo.list(), trainsetRepo.list(), groupRepo.list()]), []);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('all');
   const [priority, setPriority] = useState('all');
-  const items = data.data?.[0] || [];
+  const [mine, setMine] = useState(false);
+  const items = (data.data?.[0] || []).filter((x) => inMyGroups(user, x.groupId));
   const sets = data.data?.[1] || [];
+  const groups = data.data?.[2] || [];
   const filtered = items.filter((x) => {
     const set = sets.find((s) => s.id === x.trainsetId);
     const vehicle = set?.vehicles.find((v) => v.id === x.vehicleId);
-    const hay = [x.number, x.labelNumber, x.location, x.category, x.description, set?.name, set?.orderNumber, vehicle?.roleCode].join(' ').toLowerCase();
-    return hay.includes(q.toLowerCase()) && (status === 'all' || x.status === status) && (priority === 'all' || x.priority === priority);
+    const hay = [x.number, x.labelNumber, x.location, x.category, x.description, x.assignedToName, set?.name, set?.orderNumber, vehicle?.roleCode]
+      .join(' ')
+      .toLowerCase();
+    return (
+      hay.includes(q.toLowerCase()) &&
+      (status === 'all' || (status === 'open' ? !isFindingDone(x.status) : x.status === status)) &&
+      (priority === 'all' || x.priority === priority) &&
+      (!mine || x.assignedTo === user?.id)
+    );
   });
-  const open = items.filter((x) => !isDone(x.status)).length;
+  const open = items.filter((x) => !isFindingDone(x.status)).length;
+  const myOpen = items.filter((x) => x.assignedTo === user?.id && ['assigned', 'rejected'].includes(x.status)).length;
   return (
     <Shell title="Evidencia chýb vozňov">
       <section className="findingSummary">
@@ -45,21 +57,28 @@ export function FindingsPage() {
         </div>
         <div>
           <b>{items.filter((x) => x.status === 'fixed').length}</b>
-          <span>čaká na overenie</span>
+          <span>čaká na potvrdenie TK</span>
         </div>
         <div>
-          <b>{items.filter((x) => x.priority === 'critical' && !isDone(x.status)).length}</b>
+          <b>{items.filter((x) => x.priority === 'critical' && !isFindingDone(x.status)).length}</b>
           <span>kritických</span>
         </div>
-        <button type="button" onClick={() => n('/findings/new')}>
-          + Nová chyba
-        </button>
+        <div>
+          <b>{myOpen}</b>
+          <span>pridelených mne</span>
+        </div>
+        {can('finding.create') && (
+          <button type="button" onClick={() => n('/findings/new')}>
+            + Nová chyba
+          </button>
+        )}
       </section>
       <div className="findingFilters">
-        <input aria-label="Hľadať" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Číslo chyby, nálepka, súprava, vozidlo, miesto…" />
+        <input aria-label="Hľadať" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Číslo chyby, nálepka, súprava, vozidlo, miesto, pracovník…" />
         <select aria-label="Stav" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="all">Všetky stavy</option>
-          {Object.entries(statusLabel).map(([k, v]) => (
+          <option value="open">Všetky otvorené</option>
+          {Object.entries(FINDING_STATUS_LABEL).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
             </option>
@@ -67,12 +86,16 @@ export function FindingsPage() {
         </select>
         <select aria-label="Závažnosť" value={priority} onChange={(e) => setPriority(e.target.value)}>
           <option value="all">Všetky priority</option>
-          {Object.entries(priorityLabel).map(([k, v]) => (
+          {Object.entries(PRIORITY_LABEL).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
             </option>
           ))}
         </select>
+        <label className="check mineFilter">
+          <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
+          Len pridelené mne
+        </label>
       </div>
       <ErrorBox message={data.error} />
       {data.loading && !items.length && <Notice>Načítavam evidované chyby…</Notice>}
@@ -87,11 +110,13 @@ export function FindingsPage() {
                 {x.labelNumber && <span>Nálepka: {x.labelNumber}</span>}
                 <small>
                   {set?.name || 'Neznáma súprava'} • {vehicle?.roleCode || 'Celá jednotka'} • {x.location}
+                  {x.groupId ? ` • ${groups.find((g) => g.id === x.groupId)?.name || ''}` : ''}
+                  {x.assignedToName ? ` • ${x.assignedToName}` : ''}
                 </small>
               </div>
               <div>
-                <span className={`priority ${x.priority}`}>{priorityLabel[x.priority]}</span>
-                <span className={`findingStatus ${x.status}`}>{statusLabel[x.status]}</span>
+                <span className={`priority ${x.priority}`}>{PRIORITY_LABEL[x.priority]}</span>
+                <span className={`findingStatus ${x.status}`}>{FINDING_STATUS_LABEL[x.status]}</span>
               </div>
             </button>
           );
@@ -102,44 +127,138 @@ export function FindingsPage() {
   );
 }
 
+type DetailsForm = Required<Omit<NewFindingInput, 'vehicleId' | 'groupId'>> & { vehicleId: string; groupId: string };
+
+function DetailsFields({
+  form,
+  setForm,
+  sets,
+  groups,
+}: {
+  form: DetailsForm;
+  setForm: (f: DetailsForm) => void;
+  sets: Trainset[];
+  groups: WorkGroup[];
+}) {
+  const trainset = sets.find((x) => x.id === form.trainsetId);
+  return (
+    <div className="form grid2">
+      <label>
+        Číslo fyzickej nálepky
+        <input value={form.labelNumber} onChange={(e) => setForm({ ...form, labelNumber: e.target.value })} placeholder="napr. TK-0047 alebo 0047" />
+      </label>
+      <label>
+        Súprava
+        <select value={form.trainsetId} onChange={(e) => setForm({ ...form, trainsetId: e.target.value, vehicleId: '' })}>
+          <option value="">Vyberte</option>
+          {sets.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name} • {x.orderNumber}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Vozidlo
+        <select value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
+          <option value="">Celá jednotka</option>
+          {trainset?.vehicles.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.roleCode} • {v.serialNumber}
+            </option>
+          ))}
+        </select>
+      </label>
+      {groups.length > 0 && (
+        <label>
+          Pracovná skupina
+          <select value={form.groupId} onChange={(e) => setForm({ ...form, groupId: e.target.value })}>
+            <option value="">Bez skupiny (vidia všetci majstri)</option>
+            {groups
+              .filter((g) => g.active || g.id === form.groupId)
+              .map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+      <label>
+        Miesto *
+        <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="napr. oddiel cestujúcich, sedadlo 12" />
+      </label>
+      <label>
+        Kategória
+        <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+          {[...FINDING_CATEGORIES, ...(FINDING_CATEGORIES.includes(form.category) ? [] : [form.category])].map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Závažnosť
+        <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value as FindingPriority })}>
+          {Object.entries(PRIORITY_LABEL).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="wide">
+        Stručný popis *
+        <textarea rows={4} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Čo bolo zistené a kde presne sa chyba nachádza" />
+      </label>
+    </div>
+  );
+}
+
+function validateDetails(form: DetailsForm) {
+  if (!form.trainsetId) throw new Error('Najprv vytvorte alebo vyberte súpravu.');
+  if (!form.location.trim()) throw new Error('Vyplňte miesto chyby.');
+  if (!form.description.trim()) throw new Error('Vyplňte stručný popis chyby.');
+}
+
 export function FindingEditorPage() {
   const n = useNavigate();
-  const setsData = useAsync(() => trainsetRepo.list(), []);
-  const sets = setsData.data || [];
-  const [trainsetId, setTrainsetId] = useState<string>();
-  const [vehicleId, setVehicleId] = useState('');
-  const [labelNumber, setLabelNumber] = useState('');
-  const [location, setLocation] = useState('');
-  const [category, setCategory] = useState(categories[0]);
-  const [description, setDescription] = useState('');
-  const [priority, setPriority] = useState<FindingPriority>('medium');
+  const setsData = useAsync(() => Promise.all([trainsetRepo.list(), groupRepo.list()]), []);
+  const sets = setsData.data?.[0] || [];
+  const groups = setsData.data?.[1] || [];
+  const [form, setForm] = useState<DetailsForm>({
+    labelNumber: '',
+    trainsetId: '',
+    vehicleId: '',
+    groupId: '',
+    location: '',
+    category: FINDING_CATEGORIES[0],
+    description: '',
+    priority: 'medium',
+  });
   const [photos, setPhotos] = useState<Blob[]>([]);
   const [light, setLight] = useState<string>();
   const action = useAction();
-  const selectedSetId = trainsetId ?? sets[0]?.id ?? '';
-  const trainset = sets.find((x) => x.id === selectedSetId);
+  const effective = { ...form, trainsetId: form.trainsetId || sets[0]?.id || '' };
   const previews = useMemo(() => photos.map((b) => URL.createObjectURL(b)), [photos]);
   useEffect(() => () => previews.forEach((u) => URL.revokeObjectURL(u)), [previews]);
 
   const save = () =>
     action.run(async () => {
-      if (!selectedSetId) throw new Error('Najprv vytvorte alebo vyberte súpravu.');
-      if (!location.trim()) throw new Error('Vyplňte miesto chyby.');
-      if (!description.trim()) throw new Error('Vyplňte stručný popis chyby.');
-      const user = requireWorker();
+      const user = requirePermission('finding.create');
+      validateDetails(effective);
       const id = await findingRepo.create(
         {
-          labelNumber: labelNumber.trim(),
-          trainsetId: selectedSetId,
-          vehicleId: vehicleId || undefined,
-          location: location.trim(),
-          category,
-          description: description.trim(),
-          priority,
+          ...effective,
+          labelNumber: effective.labelNumber.trim(),
+          location: effective.location.trim(),
+          description: effective.description.trim(),
+          vehicleId: effective.vehicleId || undefined,
+          groupId: effective.groupId || undefined,
         },
         photos,
         user,
       );
+      refreshTasks();
       n(`/findings/${id}`, { replace: true });
     });
 
@@ -147,70 +266,8 @@ export function FindingEditorPage() {
     <Shell title="Nová evidovaná chyba">
       <ErrorBox message={action.error || setsData.error} onClose={() => action.setError('')} />
       {!setsData.loading && !sets.length && <Notice>Nie je vytvorená žiadna súprava. Pred evidovaním chyby najprv vytvorte súpravu.</Notice>}
-      <div className="form grid2">
-        <label>
-          Číslo chyby
-          <input value="Pridelí sa pri uložení" readOnly disabled />
-        </label>
-        <label>
-          Číslo fyzickej nálepky
-          <input value={labelNumber} onChange={(e) => setLabelNumber(e.target.value)} placeholder="napr. TK-0047 alebo 0047" />
-        </label>
-        <label>
-          Súprava
-          <select
-            value={selectedSetId}
-            onChange={(e) => {
-              setTrainsetId(e.target.value);
-              setVehicleId('');
-            }}
-          >
-            <option value="">Vyberte</option>
-            {sets.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name} • {x.orderNumber}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Vozidlo
-          <select value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
-            <option value="">Celá jednotka</option>
-            {trainset?.vehicles.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.roleCode} • {v.serialNumber}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Miesto *
-          <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="napr. oddiel cestujúcich, sedadlo 12" />
-        </label>
-        <label>
-          Kategória
-          <select value={category} onChange={(e) => setCategory(e.target.value)}>
-            {categories.map((x) => (
-              <option key={x}>{x}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Závažnosť
-          <select value={priority} onChange={(e) => setPriority(e.target.value as FindingPriority)}>
-            {Object.entries(priorityLabel).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="wide">
-          Stručný popis *
-          <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Čo bolo zistené a kde presne sa chyba nachádza" />
-        </label>
-      </div>
+      <p className="subjectLine">Číslo chyby sa pridelí pri uložení.</p>
+      <DetailsFields form={effective} setForm={setForm} sets={sets} groups={groups} />
       <section className="photoSection">
         <h2>Fotografie pred opravou</h2>
         <PhotoButton label="Pridať fotografie" onPhotos={(b) => setPhotos((p) => [...p, ...b])} onError={(m) => action.setError(m)} />
@@ -238,12 +295,30 @@ export function FindingEditorPage() {
   );
 }
 
+const DETAIL_LABEL: Record<keyof DetailsForm, string> = {
+  labelNumber: 'nálepka',
+  trainsetId: 'súprava',
+  vehicleId: 'vozidlo',
+  groupId: 'pracovná skupina',
+  location: 'miesto',
+  category: 'kategória',
+  description: 'popis',
+  priority: 'závažnosť',
+};
+
 export function FindingDetailPage() {
   const { id = '' } = useParams();
   const n = useNavigate();
+  const user = useSession();
+  const can = useCan();
   const [state, setState] = useState<{ loading: boolean; item?: Finding | null; error?: string }>({ loading: true });
   const sets = useAsync(() => trainsetRepo.list(), []);
+  const users = useAsync(() => userRepo.list(), []);
+  const groupsData = useAsync(() => groupRepo.list(), []);
   const [note, setNote] = useState('');
+  const [assignee, setAssignee] = useState('');
+  const [editing, setEditing] = useState<DetailsForm>();
+  const [assessment, setAssessment] = useState<{ technicalAssessment: string; proposedSolution: string }>();
   const [light, setLight] = useState<string>();
   const action = useAction();
   // Posledný zadaný popis opravy – pole sa ukladá pri opustení, tlačidlo ho musí vidieť hneď.
@@ -279,22 +354,83 @@ export function FindingDetailPage() {
       </Shell>
     );
 
-  const trainset = (sets.data || []).find((x) => x.id === item.trainsetId);
+  const allSets = sets.data || [];
+  const trainset = allSets.find((x) => x.id === item.trainsetId);
   const vehicle = trainset?.vehicles.find((v) => v.id === item.vehicleId);
-  const repairEditable = ['new', 'assigned', 'rejected'].includes(item.status);
-  const lastFixer = [...item.history].reverse().find((h) => h.action === 'fixed')?.user;
+  const done = isFindingDone(item.status);
+  const repairEditable = can('finding.fix') && ['new', 'assigned', 'rejected'].includes(item.status);
+  const lastFixer = [...item.history].reverse().find((h) => h.action === 'fixed');
+  const isCreator = !!user && item.createdById === user.id;
+  const canEdit = (can('finding.edit') && !done) || (isCreator && item.status === 'new') || can('users.manage');
+  const groups = groupsData.data || [];
+  const group = groups.find((g) => g.id === item.groupId);
+  // Opravu možno prideliť členom skupiny chyby (a ľuďom bez skupiny); chybu bez skupiny komukoľvek.
+  const assignable = (users.data || []).filter(
+    (u) => u.active && ASSIGNABLE_ROLES.includes(u.role) && (!item.groupId || !u.groupIds?.length || u.groupIds.includes(item.groupId)),
+  );
 
-  const changeStatus = (status: FindingStatus, defaultNote: string, check?: (user: string) => void) =>
+  const changeStatus = (status: FindingStatus, defaultNote: string, permission: Parameters<typeof requirePermission>[0], check?: () => void) =>
     action.run(async () => {
-      const user = requireWorker();
-      check?.(user);
-      await findingRepo.changeStatus(item, status, note.trim() || defaultNote, user);
+      const u = requirePermission(permission);
+      check?.();
+      await findingRepo.changeStatus(item, status, note.trim() || defaultNote, u);
       setNote('');
+      refreshTasks();
+    });
+
+  const assign = () =>
+    action.run(async () => {
+      const u = requirePermission('finding.assign');
+      const target = assignable.find((x) => x.id === assignee);
+      if (!target) throw new Error('Vyberte pracovníka, ktorému opravu pridelíte.');
+      await findingRepo.assign(item, target, note.trim(), u);
+      setNote('');
+      refreshTasks();
+      setAssignee('');
+    });
+
+  const saveDetails = () =>
+    action.run(async () => {
+      if (!editing) return;
+      if (!canEdit) throw new Error('Na úpravu údajov nemáte oprávnenie.');
+      const u = requireUser();
+      validateDetails(editing);
+      const original: DetailsForm = {
+        labelNumber: item.labelNumber,
+        trainsetId: item.trainsetId,
+        vehicleId: item.vehicleId || '',
+        groupId: item.groupId || '',
+        location: item.location,
+        category: item.category,
+        description: item.description,
+        priority: item.priority,
+      };
+      const patch: Partial<NewFindingInput> = {};
+      const changes: string[] = [];
+      for (const key of Object.keys(original) as (keyof DetailsForm)[]) {
+        const value = String(editing[key]).trim();
+        if (value !== original[key]) {
+          (patch as Record<string, unknown>)[key] = key === 'vehicleId' || key === 'groupId' ? value || undefined : value;
+          changes.push(DETAIL_LABEL[key]);
+        }
+      }
+      await findingRepo.updateDetails(item, patch, changes, u);
+      setEditing(undefined);
+    });
+
+  const saveAssessment = () =>
+    action.run(async () => {
+      if (!assessment) return;
+      const u = requirePermission('finding.assess');
+      if (!assessment.technicalAssessment.trim() && !assessment.proposedSolution.trim()) throw new Error('Vyplňte posúdenie alebo navrhované riešenie.');
+      await findingRepo.saveAssessment(item, assessment.technicalAssessment.trim(), assessment.proposedSolution.trim(), u);
+      setAssessment(undefined);
     });
 
   const deleteFinding = () =>
     action.run(async () => {
-      const closedNote = isDone(item.status) ? ' Chyba je už overená/uzatvorená.' : '';
+      requirePermission('finding.delete');
+      const closedNote = done ? ' Chyba je už overená/uzatvorená.' : '';
       if (!window.confirm(`Naozaj odstrániť chybu ${item.number} vrátane fotografií?${closedNote} Táto operácia sa nedá vrátiť späť.`)) return;
       await findingRepo.remove(item);
       n('/findings', { replace: true });
@@ -305,8 +441,8 @@ export function FindingDetailPage() {
       <ErrorBox message={action.error} onClose={() => action.setError('')} />
       <div className="findingHeader">
         <div>
-          <span className={`priority ${item.priority}`}>{priorityLabel[item.priority]}</span>
-          <span className={`findingStatus ${item.status}`}>{statusLabel[item.status]}</span>
+          <span className={`priority ${item.priority}`}>{PRIORITY_LABEL[item.priority]}</span>
+          <span className={`findingStatus ${item.status}`}>{FINDING_STATUS_LABEL[item.status]}</span>
         </div>
         <div>
           <b>{trainset?.name || (sets.loading ? '…' : 'Neznáma súprava')}</b> • {vehicle?.roleCode || 'Celá jednotka'} • {item.location}
@@ -316,75 +452,182 @@ export function FindingDetailPage() {
             Nálepka: <b>{item.labelNumber}</b>
           </div>
         )}
+        <div>
+          {group && (
+            <>
+              Skupina: <b>{group.name}</b> •{' '}
+            </>
+          )}
+          Pridelené: <b>{item.assignedToName || 'nikomu'}</b>
+        </div>
       </div>
-      <div className="findingColumns">
-        <section>
-          <h2>Evidenčný list chyby</h2>
-          <p>
-            <b>Kategória:</b> {item.category}
-          </p>
-          {item.createdBy && (
+
+      {editing ? (
+        <section className="editorCard">
+          <h2>Úprava údajov chyby</h2>
+          <DetailsFields form={editing} setForm={setEditing} sets={allSets} groups={groups} />
+          <div className="toolbar">
+            <button type="button" className="secondary" onClick={() => setEditing(undefined)}>
+              Zrušiť
+            </button>
+            <button type="button" onClick={saveDetails} disabled={action.busy}>
+              Uložiť zmeny
+            </button>
+          </div>
+        </section>
+      ) : (
+        <div className="findingColumns">
+          <section>
+            <h2>Evidenčný list chyby</h2>
             <p>
-              <b>Zaevidoval:</b> {item.createdBy}
+              <b>Kategória:</b> {item.category}
             </p>
-          )}
-          <p className="findingDescription">{item.description}</p>
-          {!isDone(item.status) && (
-            <PhotoButton
-              label="Pridať fotografie pred opravou"
-              onPhotos={(b) => findingRepo.addPhotos(item, 'beforePhotos', b)}
-              onError={(m) => action.setError(m)}
+            {item.createdBy && (
+              <p>
+                <b>Nahlásil:</b> {item.createdBy}, {new Date(item.createdAt).toLocaleString('sk-SK')}
+              </p>
+            )}
+            <p className="findingDescription">{item.description}</p>
+            {canEdit && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() =>
+                  setEditing({
+                    labelNumber: item.labelNumber,
+                    trainsetId: item.trainsetId,
+                    vehicleId: item.vehicleId || '',
+                    groupId: item.groupId || '',
+                    location: item.location,
+                    category: item.category,
+                    description: item.description,
+                    priority: item.priority,
+                  })
+                }
+              >
+                Upraviť údaje
+              </button>
+            )}
+            {!done && (can('finding.create') || canEdit) && (
+              <PhotoButton label="Pridať fotografie pred opravou" onPhotos={(b) => findingRepo.addPhotos(item, 'beforePhotos', b)} onError={(m) => action.setError(m)} />
+            )}
+            <PhotoStrip
+              large
+              photos={item.beforePhotos}
+              queued={queued.beforePhotos}
+              onOpen={setLight}
+              disabled={done || !canEdit}
+              onRemove={(url) => void action.run(() => findingRepo.removePhoto(item, 'beforePhotos', url))}
             />
+          </section>
+          <section>
+            <h2>Odstránenie</h2>
+            <DebouncedText
+              multiline
+              rows={4}
+              ariaLabel="Popis vykonanej opravy"
+              placeholder={repairEditable ? 'Popis vykonanej opravy' : 'Zatiaľ bez popisu opravy'}
+              value={item.repairDescription}
+              disabled={!repairEditable}
+              onCommit={(v) => {
+                repairRef.current = v;
+                findingRepo.saveRepairDescription(item, v).catch((e) => action.setError(errorMessage(e)));
+              }}
+            />
+            {repairEditable && (
+              <PhotoButton label="Pridať fotografie po oprave" onPhotos={(b) => findingRepo.addPhotos(item, 'afterPhotos', b)} onError={(m) => action.setError(m)} />
+            )}
+            <PhotoStrip
+              large
+              photos={item.afterPhotos}
+              queued={queued.afterPhotos}
+              onOpen={setLight}
+              disabled={!repairEditable}
+              onRemove={(url) => void action.run(() => findingRepo.removePhoto(item, 'afterPhotos', url))}
+            />
+          </section>
+        </div>
+      )}
+
+      {(item.technicalAssessment || item.proposedSolution || can('finding.assess')) && (
+        <section className="editorCard assessment">
+          <h2>Technické posúdenie (TPV)</h2>
+          {assessment ? (
+            <>
+              <label>
+                Posúdenie
+                <textarea rows={3} value={assessment.technicalAssessment} onChange={(e) => setAssessment({ ...assessment, technicalAssessment: e.target.value })} />
+              </label>
+              <label>
+                Navrhované riešenie
+                <textarea rows={3} value={assessment.proposedSolution} onChange={(e) => setAssessment({ ...assessment, proposedSolution: e.target.value })} />
+              </label>
+              <div className="toolbar">
+                <button type="button" className="secondary" onClick={() => setAssessment(undefined)}>
+                  Zrušiť
+                </button>
+                <button type="button" onClick={saveAssessment} disabled={action.busy}>
+                  Uložiť posúdenie
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              {item.technicalAssessment || item.proposedSolution ? (
+                <>
+                  {item.technicalAssessment && <p className="preline">{item.technicalAssessment}</p>}
+                  {item.proposedSolution && (
+                    <p className="preline">
+                      <b>Navrhované riešenie:</b> {item.proposedSolution}
+                    </p>
+                  )}
+                  <small>
+                    {item.assessedBy}
+                    {item.assessedAt ? `, ${new Date(item.assessedAt).toLocaleString('sk-SK')}` : ''}
+                  </small>
+                </>
+              ) : (
+                <p>Chyba zatiaľ nebola technicky posúdená.</p>
+              )}
+              {can('finding.assess') && !done && (
+                <div className="toolbar">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setAssessment({ technicalAssessment: item.technicalAssessment || '', proposedSolution: item.proposedSolution || '' })}
+                  >
+                    {item.technicalAssessment || item.proposedSolution ? 'Upraviť posúdenie' : 'Pridať posúdenie'}
+                  </button>
+                </div>
+              )}
+            </>
           )}
-          <PhotoStrip
-            large
-            photos={item.beforePhotos}
-            queued={queued.beforePhotos}
-            onOpen={setLight}
-            disabled={isDone(item.status)}
-            onRemove={(url) => void action.run(() => findingRepo.removePhoto(item, 'beforePhotos', url))}
-          />
         </section>
-        <section>
-          <h2>Odstránenie</h2>
-          <DebouncedText
-            multiline
-            rows={4}
-            ariaLabel="Popis vykonanej opravy"
-            placeholder="Popis vykonanej opravy"
-            value={item.repairDescription}
-            disabled={!repairEditable}
-            onCommit={(v) => {
-              repairRef.current = v;
-              findingRepo.saveRepairDescription(item, v).catch((e) => action.setError(errorMessage(e)));
-            }}
-          />
-          {repairEditable && (
-            <PhotoButton label="Pridať fotografie po oprave" onPhotos={(b) => findingRepo.addPhotos(item, 'afterPhotos', b)} onError={(m) => action.setError(m)} />
-          )}
-          <PhotoStrip
-            large
-            photos={item.afterPhotos}
-            queued={queued.afterPhotos}
-            onOpen={setLight}
-            disabled={!repairEditable}
-            onRemove={(url) => void action.run(() => findingRepo.removePhoto(item, 'afterPhotos', url))}
-          />
-        </section>
-      </div>
+      )}
+
       <section className="findingActions">
         <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Poznámka k zmene stavu" aria-label="Poznámka k zmene stavu" />
-        {item.status === 'new' && (
-          <button type="button" disabled={action.busy} onClick={() => changeStatus('assigned', 'Chyba pridelená na odstránenie')}>
-            Prideliť
-          </button>
+        {can('finding.assign') && !done && item.status !== 'fixed' && (
+          <div className="assignRow">
+            <select aria-label="Prideliť pracovníkovi" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+              <option value="">{item.assignedTo ? 'Prideliť inému pracovníkovi…' : 'Vyberte pracovníka…'}</option>
+              {assignable.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} – {ROLE_LABEL[u.role]}
+                </option>
+              ))}
+            </select>
+            <button type="button" disabled={action.busy || !assignee} onClick={assign}>
+              {item.assignedTo ? 'Zmeniť pridelenie' : 'Prideliť'}
+            </button>
+          </div>
         )}
         {repairEditable && (
           <button
             type="button"
             disabled={action.busy}
             onClick={() =>
-              changeStatus('fixed', 'Označené ako odstránené', () => {
+              changeStatus('fixed', 'Označené ako odstránené', 'finding.fix', () => {
                 if (!(repairRef.current ?? item.repairDescription).trim()) throw new Error('Doplňte popis vykonanej opravy.');
                 if ((queued.afterPhotos || []).some((x) => x.state !== 'failed'))
                   throw new Error('Fotografie po oprave sa ešte nahrávajú. Počkajte na ich nahranie.');
@@ -394,42 +637,40 @@ export function FindingDetailPage() {
             Označiť ako odstránené
           </button>
         )}
-        {item.status === 'fixed' && (
+        {item.status === 'fixed' && can('finding.verify') && (
           <>
-            <button type="button" disabled={action.busy} className="danger" onClick={() => changeStatus('rejected', 'Oprava vrátená na dopracovanie')}>
+            <button type="button" disabled={action.busy} className="danger" onClick={() => changeStatus('rejected', 'Oprava vrátená na dopracovanie', 'finding.verify')}>
               Vrátiť na opravu
             </button>
             <button
               type="button"
               disabled={action.busy}
               onClick={() =>
-                changeStatus('verified', 'Odstránenie overené kontrolórom', (user) => {
-                  if (lastFixer && lastFixer.trim().toLowerCase() === user.trim().toLowerCase())
-                    throw new Error(`Odstránenie nemôže overiť ten istý pracovník, ktorý ho vykonal (${lastFixer}).`);
+                changeStatus('closed', 'Odstránenie potvrdené kontrolórom TK', 'finding.verify', () => {
+                  const sameId = lastFixer?.userId && lastFixer.userId === user?.id;
+                  const sameName = !lastFixer?.userId && lastFixer?.user?.trim().toLowerCase() === user?.name.trim().toLowerCase();
+                  if (sameId || sameName) throw new Error(`Odstránenie nemôže potvrdiť ten istý pracovník, ktorý ho vykonal (${lastFixer?.user}).`);
                 })
               }
             >
-              Potvrdiť odstránenie
+              Potvrdiť odstránenie a uzatvoriť
             </button>
           </>
-        )}
-        {item.status === 'verified' && (
-          <button type="button" disabled={action.busy} onClick={() => changeStatus('closed', 'Evidenčný list chyby uzatvorený')}>
-            Uzatvoriť
-          </button>
         )}
         <button type="button" className="secondary" onClick={() => n('/findings')}>
           Späť na zoznam
         </button>
-        <button type="button" className="danger" disabled={action.busy} onClick={deleteFinding}>
-          Odstrániť chybu
-        </button>
+        {can('finding.delete') && (
+          <button type="button" className="danger" disabled={action.busy} onClick={deleteFinding}>
+            Odstrániť chybu
+          </button>
+        )}
       </section>
       <section className="history">
         <h2>História</h2>
         {[...item.history].reverse().map((x) => (
           <div key={x.id}>
-            <b>{x.action === 'created' ? 'Vytvorené' : statusLabel[x.action as FindingStatus]}</b>
+            <b>{HISTORY_LABEL[x.action] || x.action}</b>
             <span>
               {new Date(x.createdAt).toLocaleString('sk-SK')}
               {x.user ? ` • ${x.user}` : ''}

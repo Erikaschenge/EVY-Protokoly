@@ -128,6 +128,7 @@ export function PrintView() {
             const a = p.answers[f.id];
             const value = f.type === 'ok_nok' ? '' : displayValue(f, a);
             const result = a?.result === 'NA' ? 'N/A' : a?.result || '';
+            const tk = t.header.approval === 'points' && f.inspectionPoint ? p.inspections?.[f.id] : undefined;
             return (
               <tr key={f.id} className={a?.result === 'NOK' ? 'nokRow' : ''}>
                 <td>{f.displayNumber || i + 1}</td>
@@ -137,7 +138,12 @@ export function PrintView() {
                 </td>
                 <td>{ruleText(f).replace(/^Predpis: /, '')}</td>
                 <td>{value}</td>
-                <td className="resultCell">{result}</td>
+                <td className="resultCell">
+                  {result}
+                  {t.header.approval === 'points' && f.inspectionPoint && (
+                    <small className="tkMark">{tk ? `TK ✓ ${tk.by}` : 'TK – nepotvrdené'}</small>
+                  )}
+                </td>
                 <td>
                   {a?.note || ''}
                   {a?.photos?.length ? `${a?.note ? ' • ' : ''}Foto: ${a.photos.length}` : ''}
@@ -153,8 +159,8 @@ export function PrintView() {
           <tr>
             <td>Vyplnil(i)</td>
             <th>{performers.join(', ')}</th>
-            <td>Uzatvoril</td>
-            <th>{p.closedBy || ''}</th>
+            <td>{t.header.approval && t.header.approval !== 'none' ? 'Odovzdal' : 'Uzatvoril'}</td>
+            <th>{t.header.approval && t.header.approval !== 'none' ? p.submittedBy || '' : p.closedBy || ''}</th>
           </tr>
           <tr>
             <td>Dátum uzatvorenia</td>
@@ -162,6 +168,17 @@ export function PrintView() {
             <td>Podpis</td>
             <th className="signatureBox" />
           </tr>
+          {t.header.approval && t.header.approval !== 'none' && (
+            <tr>
+              <td>Skontroloval TK</td>
+              <th>
+                {p.approvedBy || ''}
+                {p.approvedAt ? `, ${fmtDateTime(p.approvedAt)}` : ''}
+              </th>
+              <td>Podpis TK</td>
+              <th className="signatureBox" />
+            </tr>
+          )}
         </tbody>
       </table>
 

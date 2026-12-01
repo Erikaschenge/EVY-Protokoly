@@ -6,7 +6,7 @@ import { dictionaries as d } from '../dictionaries';
 import { useAction, useAsync } from '../lib/hooks';
 import { now, uid } from '../lib/ids';
 import { UNIT_ROLES } from '../lib/templateDefaults';
-import { getWorker } from '../lib/worker';
+import { requirePermission } from '../lib/session';
 import { newProtocol, packageRepo, templateRepo, trainsetRepo } from '../repository';
 import type { ProtocolInstance, Trainset, VehicleIdentity } from '../types';
 
@@ -60,6 +60,7 @@ export function NewSet() {
 
   const save = () =>
     action.run(async () => {
+      const user = requirePermission('set.manage');
       const problem = validateSet(s);
       if (problem) throw new Error(problem);
       const pack = packages.find((x) => x.id === selectedPackageId);
@@ -76,7 +77,7 @@ export function NewSet() {
           skipped.push(`${template.code} – v súprave chýba vozidlo ${item.target}`);
           continue;
         }
-        protocols.push(newProtocol(s.id, template, vehicleId, protocols.length + 1, getWorker() || undefined));
+        protocols.push(newProtocol(s.id, template, vehicleId, protocols.length + 1, user.name));
       }
       if (skipped.length && !window.confirm(`Niektoré protokoly z balíka sa nevytvoria:\n${skipped.join('\n')}\n\nPokračovať?`)) return;
       await trainsetRepo.create({ ...s, updatedAt: now() }, protocols);

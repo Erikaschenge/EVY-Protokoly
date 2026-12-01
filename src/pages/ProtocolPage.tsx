@@ -8,10 +8,22 @@ import { dictionaries as d } from '../dictionaries';
 import { errorMessage } from '../lib/errors';
 import { useAction, useAsync } from '../lib/hooks';
 import { uid } from '../lib/ids';
-import { fieldsFor, missingForFields, missingItems } from '../lib/protocolLogic';
-import { getWorker, requireWorker } from '../lib/worker';
+import { APPROVAL_LABEL } from '../lib/labels';
+import { inMyGroups } from '../lib/permissions';
+import { fieldsFor, missingForFields, missingItems, unconfirmedInspections } from '../lib/protocolLogic';
+import { refreshTasks } from '../lib/taskStore';
+import { currentUser, requirePermission, useCan, useSession } from '../lib/session';
 import { protocolDocPath, protocolRepo, trainsetRepo } from '../repository';
 import type { FieldDef, MeasuringDevice, ProtocolInstance } from '../types';
+
+const HISTORY_LABEL: Record<string, string> = {
+  created: 'Vytvorený',
+  closed: 'Uzatvorený',
+  reopened: 'Znovu otvorený',
+  submitted: 'Odovzdaný na kontrolu TK',
+  approved: 'Schválený kontrolórom TK',
+  returned: 'Vrátený kontrolórom na doplnenie',
+};
 
 function useProtocol(sid: string, pid: string) {
   const [state, setState] = useState<{ loading: boolean; p?: ProtocolInstance | null; error?: string }>({ loading: true });
@@ -73,6 +85,8 @@ export function ProtocolPage() {
   const [section, setSection] = useState('');
   const [light, setLight] = useState<string>();
   const action = useAction();
+  const can = useCan();
+  const me = useSession();
   const queued = useQueuedPhotos(p ? protocolDocPath(sid, pid) : undefined, (field) => field[1] || '');
 
   if ((loading || set.loading) && !p)
@@ -107,7 +121,13 @@ export function ProtocolPage() {
       </Shell>
     );
 
-  const locked = p.status === 'closed';
+  const closed = p.status === 'closed';
+  const inReview = p.status === 'review';
+  const approval = t.header.approval || 'none';
+  const myGroup = inMyGroups(me, t.groupId);
+  const locked = closed || inReview || !can('protocol.fill') || !myGroup;
+  const canApprove = inReview && can('protocol.approve');
+  const pendingPoints = unconfirmedInspections(p);
   const fields = fieldsFor(t);
   const sections = [...new Set(fields.map((f) => f.section))];
   const current = sections.includes(section) ? section : sections[0] || '';
@@ -118,7 +138,7 @@ export function ProtocolPage() {
   const answer = (f: FieldDef, patch: Parameters<typeof protocolRepo.saveAnswer>[2]) => {
     if (locked) return;
     protocolRepo
-      .saveAnswer(p, f.id, { vehicleId: f.vehicleSlotIds?.[0], ...patch }, getWorker() || undefined)
+      .saveAnswer(p, f.id, { vehicleId: f.vehicleSlotIds?.[0], ...patch }, currentUser()?.name)
       .catch(fail);
   };
 
@@ -131,8 +151,8 @@ export function ProtocolPage() {
     return { missing, nok };
   };
 
-  const close = () =>
-    action.run(async () => {
+  /** Kontrola úplnosti pred uzatvorením / odovzdaním na kontrolu. */
+  const checkComplete = () => {
       if (!p.protocolNumber.trim()) throw new Error('Pred uzatvorením vyplňte číslo protokolu.');
       if (t.header.measuringMode === 'required' && !p.measuringDevices.some((m) => m.name.trim() && m.inventoryNumber.trim()))
         throw new Error('Pred uzatvorením zadajte použité meradlo (názov aj evidenčné číslo).');
@@ -149,22 +169,62 @@ export function ProtocolPage() {
             (pending.length ? ' Niektoré fotografie ešte čakajú na nahranie – počkajte na pripojenie.' : ''),
         );
       }
-      const user = requireWorker();
-      await protocolRepo.close(p, user);
+  };
+
+  const close = () =>
+    action.run(async () => {
+      const user = requirePermission('protocol.close');
+      checkComplete();
+      if (approval === 'none') {
+        await protocolRepo.close(p, user.name);
+        refreshTasks();
+        n(`/sets/${s.id}/protocol/${p.id}/print`);
+      } else {
+        await protocolRepo.submit(p, user.name);
+        refreshTasks();
+      }
+    });
+
+  const approve = () =>
+    action.run(async () => {
+      const user = requirePermission('protocol.approve');
+      checkComplete();
+      if (pendingPoints.length) {
+        setSection(pendingPoints[0].section);
+        throw new Error(`Najprv potvrďte všetky kontrolné body TK (zostáva ${pendingPoints.length}: ${pendingPoints.slice(0, 3).map((f) => f.label).join(', ')}).`);
+      }
+      await protocolRepo.approve(p, user.name);
+      refreshTasks();
       n(`/sets/${s.id}/protocol/${p.id}/print`);
+    });
+
+  const returnToWorker = () =>
+    action.run(async () => {
+      const user = requirePermission('protocol.approve');
+      const note = window.prompt('Čo treba v protokole doplniť alebo opraviť? (zobrazí sa pracovníkovi)')?.trim();
+      if (!note) return;
+      await protocolRepo.returnToWorker(p, user.name, note);
+      refreshTasks();
+    });
+
+  const toggleInspection = (f: FieldDef, confirmed: boolean) =>
+    action.run(async () => {
+      const user = requirePermission('protocol.approve');
+      await protocolRepo.confirmInspection(p, f.id, user.name, confirmed);
     });
 
   const reopen = () =>
     action.run(async () => {
-      const user = requireWorker();
+      const user = requirePermission('protocol.reopen');
       const reason = window.prompt('Dôvod opätovného otvorenia uzatvoreného protokolu (zapíše sa do histórie):')?.trim();
       if (!reason) return;
-      await protocolRepo.reopen(p, user, reason);
+      await protocolRepo.reopen(p, user.name, reason);
     });
 
   const removeProtocol = () =>
     action.run(async () => {
-      const closedNote = locked ? ' Protokol je UZATVORENÝ.' : '';
+      requirePermission('protocol.delete');
+      const closedNote = closed ? ' Protokol je UZATVORENÝ.' : '';
       if (!window.confirm(`Naozaj odstrániť protokol ${p.protocolNumber || t.name} vrátane fotografií?${closedNote} Táto operácia sa nedá vrátiť späť.`))
         return;
       await protocolRepo.remove(p);
@@ -177,13 +237,46 @@ export function ProtocolPage() {
         {s.name} • {vehicle ? `${vehicle.roleCode} – ${vehicle.serialNumber}` : 'Celá jednotka'} • šablóna {t.code} verzia {t.version}
       </p>
       <ErrorBox message={action.error} onClose={() => action.setError('')} />
-      {locked && (
+      {!closed && !inReview && locked && (
+        <Notice>
+          Protokol si môžete prezerať.{' '}
+          {!myGroup ? 'Patrí inej pracovnej skupine.' : 'Vypĺňanie nie je pre vašu rolu povolené.'}
+        </Notice>
+      )}
+      {p.status === 'in_progress' && p.returnNote && (
+        <div className="returnedBanner">
+          <b>Vrátené kontrolórom TK na doplnenie:</b> {p.returnNote}
+        </div>
+      )}
+      {inReview && (
+        <div className="reviewBanner">
+          <span>
+            Odovzdané na kontrolu TK{p.submittedBy ? ` – ${p.submittedBy}` : ''}
+            {p.submittedAt ? `, ${new Date(p.submittedAt).toLocaleString('sk-SK')}` : ''}.
+            {approval === 'points' && ` Nepotvrdené kontrolné body: ${pendingPoints.length}.`}
+          </span>
+          {canApprove && (
+            <span className="reviewActions">
+              <button type="button" className="danger" onClick={returnToWorker} disabled={action.busy}>
+                Vrátiť na doplnenie
+              </button>
+              <button type="button" onClick={approve} disabled={action.busy || pendingPoints.length > 0}>
+                Schváliť protokol
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+      {closed && (
         <div className="lockedBanner">
-          Protokol je uzatvorený{p.closedBy ? ` (${p.closedBy}` : ''}
+          {p.approvedBy ? 'Protokol schválil kontrolór TK' : 'Protokol je uzatvorený'}
+          {p.closedBy ? ` (${p.closedBy}` : ''}
           {p.closedAt ? `, ${new Date(p.closedAt).toLocaleString('sk-SK')})` : p.closedBy ? ')' : ''}. Údaje nemožno meniť.
-          <button type="button" className="secondary" onClick={reopen} disabled={action.busy}>
-            Znovu otvoriť
-          </button>
+          {can('protocol.reopen') && (
+            <button type="button" className="secondary" onClick={reopen} disabled={action.busy}>
+              Znovu otvoriť
+            </button>
+          )}
         </div>
       )}
       <div className="protocolMeta">
@@ -207,6 +300,7 @@ export function ProtocolPage() {
           options={d.protocolTypes}
         />
         <Status value={p.status} />
+        {approval !== 'none' && <small className="approvalInfo">{APPROVAL_LABEL[approval]}</small>}
       </div>
       {t.header.measuringMode !== 'hidden' && (
         <Devices p={p} locked={locked} required={t.header.measuringMode === 'required'} onError={fail} />
@@ -251,6 +345,11 @@ export function ProtocolPage() {
                 queued={queued[f.id] || []}
                 light={setLight}
                 onError={(m) => action.setError(m)}
+                inspection={
+                  approval === 'points' && f.inspectionPoint
+                    ? { confirmed: p.inspections?.[f.id], canConfirm: canApprove, onToggle: (v) => void toggleInspection(f, v) }
+                    : undefined
+                }
               />
             ))}
         </section>
@@ -260,7 +359,7 @@ export function ProtocolPage() {
           <summary>História protokolu</summary>
           {[...p.history].reverse().map((h) => (
             <div key={h.id}>
-              <b>{h.action === 'created' ? 'Vytvorený' : h.action === 'closed' ? 'Uzatvorený' : 'Znovu otvorený'}</b>
+              <b>{HISTORY_LABEL[h.action] || h.action}</b>
               <span>
                 {new Date(h.createdAt).toLocaleString('sk-SK')}
                 {h.user ? ` • ${h.user}` : ''}
@@ -277,12 +376,14 @@ export function ProtocolPage() {
         <button type="button" className="secondary" onClick={() => n(`/sets/${s.id}/protocol/${p.id}/print`)}>
           Náhľad tlače
         </button>
-        <button type="button" className="danger" onClick={removeProtocol} disabled={action.busy}>
-          Odstrániť protokol
-        </button>
-        {!locked && (
+        {can('protocol.delete') && (
+          <button type="button" className="danger" onClick={removeProtocol} disabled={action.busy}>
+            Odstrániť protokol
+          </button>
+        )}
+        {!closed && !inReview && can('protocol.close') && myGroup && (
           <button type="button" onClick={close} disabled={action.busy}>
-            Uzatvoriť
+            {approval === 'none' ? 'Uzatvoriť' : 'Odovzdať na kontrolu TK'}
           </button>
         )}
       </div>

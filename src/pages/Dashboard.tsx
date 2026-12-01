@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Shell } from '../components/Shell';
 import { ErrorBox, Notice } from '../components/ui';
 import { useAsync } from '../lib/hooks';
+import { useCan } from '../lib/session';
 import { trainsetRepo } from '../repository';
 import type { Trainset } from '../types';
 
@@ -28,6 +29,7 @@ export function Dashboard() {
   const { data: sets = [], loading, error, reload } = useAsync(() => trainsetRepo.list(), []);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('all');
+  const can = useCan();
   const filtered = sets.filter((s) => {
     const hay = [s.name, s.customer, s.orderNumber, ...s.vehicles.flatMap((v) => [v.serialNumber, v.uic, v.roleCode])].join(' ').toLowerCase();
     return hay.includes(q.toLowerCase()) && (status === 'all' || s.status === status);
@@ -39,9 +41,11 @@ export function Dashboard() {
           <h2>Dokumentácia podľa súprav a vozidiel</h2>
           <p>Vyhľadajte zákazku, UIC, výrobné číslo alebo označenie súpravy.</p>
         </div>
-        <button type="button" onClick={() => n('/sets/new')}>
-          + Nová zákazka / súprava
-        </button>
+        {can('set.manage') && (
+          <button type="button" onClick={() => n('/sets/new')}>
+            + Nová zákazka / súprava
+          </button>
+        )}
       </section>
       <div className="searchbar">
         <input

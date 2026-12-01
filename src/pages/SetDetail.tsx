@@ -4,8 +4,11 @@ import { Shell } from '../components/Shell';
 import { ErrorBox, Notice, NotFound, Status } from '../components/ui';
 import { useAction, useAsync } from '../lib/hooks';
 import { uid } from '../lib/ids';
-import { getWorker } from '../lib/worker';
-import { newProtocol, protocolRepo, templateRepo, trainsetRepo } from '../repository';
+import { inMyGroups } from '../lib/permissions';
+import { readiness } from '../lib/readiness';
+import { requirePermission, useCan, useSession } from '../lib/session';
+import { ReadinessPanel } from './Readiness';
+import { findingRepo, newProtocol, protocolRepo, templateRepo, trainsetRepo } from '../repository';
 import type { ProtocolSummary, Template, Trainset, TrainsetMeta, VehicleIdentity } from '../types';
 import { SetProgress } from './Dashboard';
 import { validateSet } from './NewSet';
@@ -22,10 +25,12 @@ function ProtocolList({
   items,
   open,
   remove,
+  canRemove,
 }: {
   items: ProtocolSummary[];
   open: (p: ProtocolSummary) => void;
   remove: (p: ProtocolSummary) => void;
+  canRemove: boolean;
 }) {
   return (
     <div className="protocolList">
@@ -36,9 +41,11 @@ function ProtocolList({
               <strong>Neznáma šablóna</strong>
               <small>Protokol bol vytvorený zo šablóny, ktorá už neexistuje, a nedá sa vyplniť. Odkaz možno bezpečne odobrať.</small>
             </div>
-            <button className="danger" type="button" onClick={() => remove(p)}>
-              Odstrániť zo súpravy
-            </button>
+            {canRemove && (
+              <button className="danger" type="button" onClick={() => remove(p)}>
+                Odstrániť zo súpravy
+              </button>
+            )}
           </div>
         ) : (
           <button type="button" key={p.id} onClick={() => open(p)}>
@@ -77,6 +84,10 @@ export function SetDetail() {
   const [vehicleId, setVehicleId] = useState('unit');
   const [templateId, setTemplateId] = useState('');
   const [draft, setDraft] = useState<TrainsetMeta>();
+  const can = useCan();
+  const me = useSession();
+  const showReadiness = can('readiness.view');
+  const findings = useAsync(() => (showReadiness ? findingRepo.list() : Promise.resolve([])), [showReadiness, id]);
 
   if (set.loading && !set.data)
     return (
@@ -105,23 +116,27 @@ export function SetDetail() {
   const selectedVehicle = vehicleId === 'unit' ? undefined : s.vehicles.find((v) => v.id === vehicleId);
   const available = templatesFor(active, selectedVehicle);
   const selectedTemplate = available.find((t) => t.id === templateId) || available[0];
-  const index = Object.values(s.protocolIndex).sort((a, b) => a.order - b.order);
+  const allProtocols = Object.values(s.protocolIndex).sort((a, b) => a.order - b.order);
+  const index = allProtocols.filter((p) => inMyGroups(me, p.groupId));
+  const hiddenCount = allProtocols.length - index.length;
   const byVehicle = (vid: string) => index.filter((p) => p.vehicleId === vid);
   const unit = index.filter((p) => !p.vehicleId || !s.vehicles.some((v) => v.id === p.vehicleId));
   const openProtocol = (p: ProtocolSummary) => n(`/sets/${s.id}/protocol/${p.id}`);
 
   const addProtocol = () =>
     action.run(async () => {
+      const user = requirePermission('protocol.add');
       if (!selectedTemplate) throw new Error('Pre vybraný predmet nie je dostupná aktívna šablóna.');
       const vid = selectedTemplate.header.subjectType === 'vehicle_unit' ? undefined : selectedVehicle?.id;
       if (selectedTemplate.header.subjectType === 'single_vehicle' && !vid) throw new Error('Vyberte vozidlo.');
-      const order = Math.max(0, ...index.map((p) => p.order)) + 1;
-      await protocolRepo.add(s.id, [newProtocol(s.id, selectedTemplate, vid, order, getWorker() || undefined)]);
+      const order = Math.max(0, ...allProtocols.map((p) => p.order)) + 1;
+      await protocolRepo.add(s.id, [newProtocol(s.id, selectedTemplate, vid, order, user.name)]);
       set.reload();
     });
 
   const removeOrphan = (summary: ProtocolSummary) =>
     action.run(async () => {
+      requirePermission('protocol.delete');
       if (!window.confirm('Odstrániť tento neplatný protokol zo súpravy?')) return;
       const p = await protocolRepo.get(s.id, summary.id);
       if (p) await protocolRepo.remove(p);
@@ -131,10 +146,11 @@ export function SetDetail() {
   const saveDraft = () =>
     action.run(async () => {
       if (!draft) return;
+      requirePermission('set.manage');
       const problem = validateSet(draft);
       if (problem) throw new Error(problem);
       const removedVehicles = s.vehicles.filter((v) => !draft.vehicles.some((x) => x.id === v.id));
-      const affected = index.filter((p) => removedVehicles.some((v) => v.id === p.vehicleId));
+      const affected = allProtocols.filter((p) => removedVehicles.some((v) => v.id === p.vehicleId));
       if (removedVehicles.length) {
         const closed = affected.filter((p) => p.status === 'closed').length;
         const msg =
@@ -154,10 +170,11 @@ export function SetDetail() {
 
   const deleteSet = () =>
     action.run(async () => {
+      requirePermission('set.delete');
       const findings = await trainsetRepo.countFindings(s.id);
-      const closed = index.filter((p) => p.status === 'closed').length;
+      const closed = allProtocols.filter((p) => p.status === 'closed').length;
       const msg =
-        `Odstrániť celú zákazku ${s.name}? Odstráni sa ${s.vehicles.length} vozidiel, ${index.length} protokolov` +
+        `Odstrániť celú zákazku ${s.name}? Odstráni sa ${s.vehicles.length} vozidiel, ${allProtocols.length} protokolov` +
         `${closed ? ` (z toho ${closed} uzatvorených)` : ''}` +
         `${findings ? ` a ${findings} evidovaných chýb` : ''} vrátane všetkých fotografií. Túto operáciu nemožno vrátiť späť.`;
       if (!window.confirm(msg)) return;
@@ -189,14 +206,18 @@ export function SetDetail() {
             </button>
           </>
         ) : (
-          <button type="button" className="secondary" onClick={() => setDraft(metaOf(s))}>
-            Upraviť zákazku
+          can('set.manage') && (
+            <button type="button" className="secondary" onClick={() => setDraft(metaOf(s))}>
+              Upraviť zákazku
+            </button>
+          )
+        )}
+        {can('set.manage') && (
+          <button type="button" className="secondary" onClick={addVehicle}>
+            + Pridať vozidlo
           </button>
         )}
-        <button type="button" className="secondary" onClick={addVehicle}>
-          + Pridať vozidlo
-        </button>
-        {!draft && (
+        {!draft && can('set.delete') && (
           <button type="button" className="danger" onClick={deleteSet} disabled={action.busy}>
             Odstrániť zákazku
           </button>
@@ -262,7 +283,7 @@ export function SetDetail() {
         </div>
       )}
 
-      {!draft && (
+      {!draft && can('protocol.add') && (
         <section className="addProtocol">
           <h2>Pridať protokol alebo sprievodku</h2>
           <select
@@ -299,6 +320,8 @@ export function SetDetail() {
         </section>
       )}
 
+      {showReadiness && !draft && findings.data && <ReadinessPanel set={s} state={readiness(s, findings.data)} />}
+      {hiddenCount > 0 && <Notice>Zobrazené sú protokoly vašej pracovnej skupiny. Ďalších {hiddenCount} protokolov patrí iným skupinám.</Notice>}
       <h2>Vozidlá súpravy</h2>
       <div className="vehicleGrid detail">
         {list.map((v) => (
@@ -336,8 +359,10 @@ export function SetDetail() {
                 >
                   Odstrániť vozidlo
                 </button>
-                {byVehicle(v.id).length > 0 && (
-                  <small className="warn">Pri odstránení vozidla sa po uložení odstráni aj {byVehicle(v.id).length} jeho protokolov.</small>
+                {allProtocols.some((p) => p.vehicleId === v.id) && (
+                  <small className="warn">
+                    Pri odstránení vozidla sa po uložení odstráni aj {allProtocols.filter((p) => p.vehicleId === v.id).length} jeho protokolov.
+                  </small>
                 )}
               </>
             ) : (
@@ -352,7 +377,7 @@ export function SetDetail() {
                 <p>
                   UIC: <b>{v.uic}</b>
                 </p>
-                <ProtocolList items={byVehicle(v.id)} open={openProtocol} remove={removeOrphan} />
+                <ProtocolList items={byVehicle(v.id)} open={openProtocol} remove={removeOrphan} canRemove={can('protocol.delete')} />
               </>
             )}
           </section>
@@ -360,7 +385,7 @@ export function SetDetail() {
       </div>
       {draft && <Notice>Nové alebo upravené vozidlá sa uložia až tlačidlom „Uložiť zmeny“.</Notice>}
       <h2>Protokoly celej jednotky</h2>
-      <ProtocolList items={unit} open={openProtocol} remove={removeOrphan} />
+      <ProtocolList items={unit} open={openProtocol} remove={removeOrphan} canRemove={can('protocol.delete')} />
     </Shell>
   );
 }

@@ -4,19 +4,22 @@ import { Shell } from '../components/Shell';
 import { ErrorBox, Notice, TEMPLATE_STATUS_LABEL } from '../components/ui';
 import { useAction, useAsync } from '../lib/hooks';
 import { uid, now } from '../lib/ids';
-import { packageRepo, templateRepo } from '../repository';
+import { APPROVAL_LABEL } from '../lib/labels';
+import { requirePermission } from '../lib/session';
+import { groupRepo, packageRepo, templateRepo } from '../repository';
 import { importProtocolWorkbook } from '../services/protocolImport';
 import type { Template } from '../types';
 
 export function TemplateList() {
   const n = useNavigate();
-  const data = useAsync(() => Promise.all([templateRepo.list(), packageRepo.list()]), []);
+  const data = useAsync(() => Promise.all([templateRepo.list(), packageRepo.list(), groupRepo.list()]), []);
   const [active, setActive] = useState('all');
   const [importMessage, setImportMessage] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const action = useAction();
   const ts = data.data?.[0] || [];
   const packs = data.data?.[1] || [];
+  const groups = data.data?.[2] || [];
 
   const runImport = (file?: File) =>
     action.run(async () => {
@@ -29,7 +32,7 @@ export function TemplateList() {
           setImportMessage('Import bol zrušený.');
           return;
         }
-        await templateRepo.save(template);
+        await templateRepo.save(template, requirePermission('template.manage').name);
         data.reload();
         setImportMessage(
           [`Importovaný protokol ${template.code}: ${template.fields.length} kontrolných bodov (ako návrh).`, ...warnings].join('\n'),
@@ -132,7 +135,14 @@ export function TemplateList() {
             <span>
               {t.header.subjectType === 'vehicle_unit' ? 'Celá jednotka' : t.vehicleSeries === 'ALL' ? 'Všetky vozidlá' : t.vehicleSeries || 'Bez príslušnosti'}{' '}
               • verzia {t.version} • {t.fields.length} bodov • {TEMPLATE_STATUS_LABEL[t.status] || t.status}
+              {t.groupId ? ` • ${groups.find((g) => g.id === t.groupId)?.name || 'neznáma skupina'}` : ''}
+              {t.header.approval && t.header.approval !== 'none' ? ` • ${APPROVAL_LABEL[t.header.approval]}` : ''}
             </span>
+            {t.updatedBy && (
+              <small>
+                Upravil {t.updatedBy}, {new Date(t.updatedAt).toLocaleDateString('sk-SK')}
+              </small>
+            )}
           </div>
           <div>
             <button type="button" className="secondary" onClick={() => n(`/templates/${t.id}`)}>
@@ -143,7 +153,7 @@ export function TemplateList() {
               className="secondary"
               onClick={() =>
                 action.run(async () => {
-                  const x = await templateRepo.duplicate(t);
+                  const x = await templateRepo.duplicate(t, requirePermission('template.manage').name);
                   n(`/templates/${x.id}`);
                 })
               }

@@ -7,8 +7,10 @@ import { now, uid } from '../lib/ids';
 import { compressToDataUrl } from '../lib/images';
 import { DEFAULT_NDT_METHODS, formatNumber, parseDecimal, ruleText, validateTemplate } from '../lib/protocolLogic';
 import { defaultUnitSlots, singleVehicleSlot } from '../lib/templateDefaults';
-import { templateRepo } from '../repository';
-import type { EvalRule, FieldDef, FieldType, MeasuringMode, PhotoMode, RuleKind, Template, TemplateStatus } from '../types';
+import { APPROVAL_LABEL } from '../lib/labels';
+import { requirePermission } from '../lib/session';
+import { groupRepo, templateRepo } from '../repository';
+import type { ApprovalMode, EvalRule, FieldDef, FieldType, MeasuringMode, PhotoMode, RuleKind, Template, TemplateStatus } from '../types';
 
 const TYPE_LABEL: Record<FieldType, string> = {
   ok_nok: 'OK / NOK / N/A',
@@ -154,6 +156,7 @@ export function TemplateEditor() {
   const loaded = useAsync(() => (id ? templateRepo.get(id) : Promise.resolve(blankTemplate())), [id]);
   const [t, setT] = useState<Template>();
   const action = useAction();
+  const groups = useAsync(() => groupRepo.list(), []);
   useEffect(() => {
     if (loaded.data) setT(loaded.data);
   }, [loaded.data]);
@@ -230,9 +233,10 @@ export function TemplateEditor() {
         },
         fields: t.fields.map((f) => ({ ...f, scope: unit ? f.scope : 'inspection' })),
       };
+      const user = requirePermission('template.manage');
       const problems = validateTemplate(prepared);
       if (problems.length) throw new Error(problems.slice(0, 10).join('\n') + (problems.length > 10 ? `\n… a ďalších ${problems.length - 10}.` : ''));
-      await templateRepo.save(prepared);
+      await templateRepo.save(prepared, user.name);
       n('/templates');
     });
 
@@ -245,6 +249,11 @@ export function TemplateEditor() {
         </Notice>
       )}
       <ErrorBox message={action.error} onClose={() => action.setError('')} />
+      {t.updatedBy && (
+        <p className="subjectLine">
+          Naposledy upravil {t.updatedBy}, {new Date(t.updatedAt).toLocaleString('sk-SK')}
+        </p>
+      )}
       <div className="form grid2">
         <label>
           Kód *
@@ -293,6 +302,32 @@ export function TemplateEditor() {
             <option value="hidden">Nepoužívajú sa</option>
             <option value="optional">Voliteľné</option>
             <option value="required">Povinné pred uzatvorením</option>
+          </select>
+        </label>
+        <label>
+          Pracovná skupina
+          <select value={t.groupId || ''} onChange={(e) => setT({ ...t, groupId: e.target.value || undefined })}>
+            <option value="">Bez skupiny (vidia všetci)</option>
+            {(groups.data || [])
+              .filter((g) => g.active || g.id === t.groupId)
+              .map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label>
+          Schválenie kontrolórom TK
+          <select
+            value={t.header.approval || 'none'}
+            onChange={(e) => setT({ ...t, header: { ...t.header, approval: e.target.value as ApprovalMode } })}
+          >
+            {(Object.keys(APPROVAL_LABEL) as ApprovalMode[]).map((k) => (
+              <option key={k} value={k}>
+                {k === 'none' ? 'Nevyžaduje sa – pracovník uzatvára sám' : k === 'protocol' ? 'Kontrolór schvaľuje celý protokol' : 'Kontrolór potvrdzuje vybrané kontrolné body'}
+              </option>
+            ))}
           </select>
         </label>
         <label>
@@ -388,6 +423,12 @@ export function TemplateEditor() {
                 <input type="checkbox" checked={!!f.allowNA} onChange={(e) => patch(f.id, { allowNA: e.target.checked })} />
                 Povoliť N/A
               </label>
+              {t.header.approval === 'points' && (
+                <label className="check tkCheck">
+                  <input type="checkbox" checked={!!f.inspectionPoint} onChange={(e) => patch(f.id, { inspectionPoint: e.target.checked || undefined })} />
+                  Kontrolný bod TK
+                </label>
+              )}
             </div>
 
             {f.type === 'number' && <RuleEditor f={f} patch={(p) => patch(f.id, p)} />}
