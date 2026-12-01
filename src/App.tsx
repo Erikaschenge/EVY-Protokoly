@@ -1,15 +1,23 @@
 import React from 'react';
+import type { ReactNode } from 'react';
 import { Link, Route, Routes } from 'react-router-dom';
+import { RequirePermission } from './components/Guard';
 import { Shell } from './components/Shell';
+import { useSession } from './lib/session';
 import { Dashboard } from './pages/Dashboard';
 import { FindingDetailPage, FindingEditorPage, FindingsPage } from './pages/FindingsPage';
+import { Login } from './pages/Login';
 import { NewSet } from './pages/NewSet';
 import { PackageEditor, PackageList } from './pages/Packages';
 import { PrintView } from './pages/PrintView';
 import { ProtocolPage } from './pages/ProtocolPage';
+import { ReadinessPage } from './pages/Readiness';
+import { ReportsPage } from './pages/Reports';
+import { TasksPage } from './pages/Tasks';
 import { SetDetail } from './pages/SetDetail';
 import { TemplateEditor } from './pages/TemplateEditor';
 import { TemplateList } from './pages/Templates';
+import { UsersPage } from './pages/Users';
 
 export class Boundary extends React.Component<{ children: React.ReactNode }, { error?: Error }> {
   state: { error?: Error } = {};
@@ -31,22 +39,55 @@ export class Boundary extends React.Component<{ children: React.ReactNode }, { e
   }
 }
 
+/** Bez prihlásenia sa zobrazí výber používateľa. */
+function SessionGate({ children }: { children: ReactNode }) {
+  const user = useSession();
+  if (user === undefined) return <div className="fatal">Načítavam…</div>;
+  if (!user) return <Login />;
+  return <>{children}</>;
+}
+
+const templates = (page: ReactNode) => (
+  <RequirePermission permission="template.manage" title="Správa protokolov">
+    {page}
+  </RequirePermission>
+);
+
 export default function App() {
   return (
-    <Routes>
+    <SessionGate>
+      <Routes>
       <Route path="/" element={<Dashboard />} />
-      <Route path="/sets/new" element={<NewSet />} />
+      <Route
+        path="/sets/new"
+        element={
+          <RequirePermission permission="set.manage" title="Nová zákazka">
+            <NewSet />
+          </RequirePermission>
+        }
+      />
       <Route path="/sets/:id" element={<SetDetail />} />
       <Route path="/sets/:sid/protocol/:pid" element={<ProtocolPage />} />
       <Route path="/sets/:sid/protocol/:pid/print" element={<PrintView />} />
-      <Route path="/templates" element={<TemplateList />} />
-      <Route path="/templates/new" element={<TemplateEditor />} />
-      <Route path="/templates/:id" element={<TemplateEditor />} />
-      <Route path="/packages" element={<PackageList />} />
-      <Route path="/packages/new" element={<PackageEditor />} />
-      <Route path="/packages/:id" element={<PackageEditor />} />
+      <Route path="/templates" element={templates(<TemplateList />)} />
+      <Route path="/templates/new" element={templates(<TemplateEditor />)} />
+      <Route path="/templates/:id" element={templates(<TemplateEditor />)} />
+      <Route path="/packages" element={templates(<PackageList />)} />
+      <Route path="/packages/new" element={templates(<PackageEditor />)} />
+      <Route path="/packages/:id" element={templates(<PackageEditor />)} />
+      <Route path="/reports" element={<ReportsPage />} />
+      <Route path="/readiness" element={<ReadinessPage />} />
+      <Route path="/tasks" element={<TasksPage />} />
+      <Route path="/users" element={<UsersPage />} />
       <Route path="/findings" element={<FindingsPage />} />
-      <Route path="/findings/new" element={<FindingEditorPage />} />
+      <Route
+        path="/findings/new"
+        element={
+          <RequirePermission permission="finding.create" title="Nová chyba">
+            <FindingEditorPage />
+          </RequirePermission>
+        }
+      />
       <Route path="/findings/:id" element={<FindingDetailPage />} />
       <Route
         path="*"
@@ -56,6 +97,7 @@ export default function App() {
           </Shell>
         }
       />
-    </Routes>
+      </Routes>
+    </SessionGate>
   );
 }

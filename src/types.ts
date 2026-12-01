@@ -35,7 +35,10 @@ export type HeaderDefinition = {
   vehicleSlots: VehicleSlot[];
   templateEffectiveDate: string;
   subtitle?: string;
+  /** Schválenie kontrolórom TK: bez schválenia, celý protokol, alebo len vybrané kontrolné body */
+  approval?: ApprovalMode;
 };
+export type ApprovalMode = 'none' | 'protocol' | 'points';
 export type FieldDef = {
   id: string;
   rowType?: 'check' | 'measure' | 'component' | 'two_phase' | 'info' | 'final';
@@ -67,6 +70,8 @@ export type FieldDef = {
   defaultMethod?: string;
   scope?: FieldScope;
   vehicleSlotIds?: string[];
+  /** Kontrolný bod TK – vykonanie musí potvrdiť kontrolór (pri schválení „len vybrané body“) */
+  inspectionPoint?: boolean;
 };
 export type Template = {
   id: string;
@@ -79,7 +84,10 @@ export type Template = {
   header: HeaderDefinition;
   fields: FieldDef[];
   sectionImages?: Record<string, ReferenceImage[]>;
+  /** Pracovná skupina, ktorej protokol patrí */
+  groupId?: string;
   updatedAt: string;
+  updatedBy?: string;
 };
 
 export type VehicleIdentity = {
@@ -106,7 +114,7 @@ export type Answer = {
 };
 export type ProtocolHistoryEntry = {
   id: string;
-  action: 'created' | 'closed' | 'reopened';
+  action: 'created' | 'closed' | 'reopened' | 'submitted' | 'approved' | 'returned';
   note?: string;
   createdAt: string;
   user?: string;
@@ -132,7 +140,16 @@ export type ProtocolInstance = {
   updatedAt: string;
   closedAt?: string;
   closedBy?: string;
+  submittedAt?: string;
+  submittedBy?: string;
+  approvedAt?: string;
+  approvedBy?: string;
+  /** Poznámka kontrolóra pri vrátení protokolu na doplnenie */
+  returnNote?: string;
+  /** Potvrdenia kontrolných bodov TK podľa ID poľa */
+  inspections?: Record<string, InspectionConfirm>;
 };
+export type InspectionConfirm = { by: string; at: string };
 /** Ľahký prehľad protokolu uložený priamo v dokumente súpravy pre zoznamy a priebeh. */
 export type ProtocolSummary = {
   id: string;
@@ -145,6 +162,10 @@ export type ProtocolSummary = {
   status: ProtocolStatus;
   nok: number;
   protocolNumber: string;
+  groupId?: string;
+  approval?: ApprovalMode;
+  /** Protokol bol vrátený kontrolórom a čaká na doplnenie */
+  returned?: boolean;
   updatedAt: string;
 };
 export type Trainset = {
@@ -177,14 +198,16 @@ export type ProtocolPackage = {
 };
 
 export type FindingPriority = 'critical' | 'high' | 'medium' | 'low';
-export type FindingStatus = 'new' | 'assigned' | 'fixed' | 'rejected' | 'verified' | 'closed';
+/** „Overené“ bolo zlúčené s „Uzatvorené“ – staré záznamy so stavom verified sa čítajú ako closed. */
+export type FindingStatus = 'new' | 'assigned' | 'fixed' | 'rejected' | 'closed';
 export type FindingPhotoField = 'beforePhotos' | 'afterPhotos';
 export type FindingHistoryEntry = {
   id: string;
-  action: FindingStatus | 'created';
+  action: FindingStatus | 'created' | 'edited' | 'assessed' | 'reassigned' | 'verified';
   note?: string;
   createdAt: string;
   user?: string;
+  userId?: string;
 };
 export type Finding = {
   id: string;
@@ -192,6 +215,8 @@ export type Finding = {
   labelNumber: string;
   trainsetId: string;
   vehicleId?: string;
+  /** Pracovná skupina zodpovedná za opravu */
+  groupId?: string;
   location: string;
   category: string;
   description: string;
@@ -200,9 +225,32 @@ export type Finding = {
   beforePhotos: string[];
   repairDescription: string;
   afterPhotos: string[];
+  /** ID používateľa, ktorému je oprava pridelená */
   assignedTo?: string;
+  assignedToName?: string;
+  /** Technické posúdenie a navrhované riešenie (pracovník TPV) */
+  technicalAssessment?: string;
+  proposedSolution?: string;
+  assessedBy?: string;
+  assessedAt?: string;
   createdAt: string;
   updatedAt: string;
   createdBy?: string;
+  createdById?: string;
   history: FindingHistoryEntry[];
 };
+
+export type Role = 'worker' | 'foreman' | 'head_foreman' | 'inspector' | 'project_manager' | 'tpv' | 'admin';
+export type AppUser = {
+  id: string;
+  name: string;
+  role: Role;
+  active: boolean;
+  /** SHA-256 odtlačok PIN-u; pilotná ochrana proti omylu, nie bezpečnostný mechanizmus */
+  pinHash?: string;
+  /** Pracovné skupiny používateľa; bez skupiny vidí všetko */
+  groupIds?: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+export type WorkGroup = { id: string; name: string; active: boolean; createdAt: string; updatedAt: string };

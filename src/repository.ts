@@ -26,6 +26,7 @@ import { write } from './lib/saveTracker';
 import { queuePhotos, removeQueuedFor } from './services/uploadQueue';
 import { seedTemplates } from './templates';
 import type {
+  AppUser,
   Answer,
   Finding,
   FindingHistoryEntry,
@@ -37,6 +38,7 @@ import type {
   Template,
   Trainset,
   TrainsetMeta,
+  WorkGroup,
 } from './types';
 
 export { uid };
@@ -123,9 +125,9 @@ export const templateRepo = {
     const snap = await getDoc(templateRef(d, id));
     return snap.exists() ? { ...(snap.data() as Template), id } : undefined;
   },
-  async save(item: Template): Promise<Template> {
+  async save(item: Template, user?: string): Promise<Template> {
     const d = await ready();
-    const prepared = await externalizeImages({ ...item, updatedAt: now() }, `templates/${item.id}`);
+    const prepared = await externalizeImages({ ...item, updatedAt: now(), updatedBy: user || item.updatedBy }, `templates/${item.id}`);
     await write(setDoc(templateRef(d, item.id), stripUndefined(prepared)));
     return prepared;
   },
@@ -134,7 +136,7 @@ export const templateRepo = {
     // Obrázky šablóny sa zámerne nemažú: odkazujú na ne kópie šablóny v existujúcich protokoloch.
     await write(writeBatch(d).delete(templateRef(d, id)).commit());
   },
-  async duplicate(item: Template): Promise<Template> {
+  async duplicate(item: Template, user?: string): Promise<Template> {
     const copy: Template = {
       ...item,
       id: uid(),
@@ -145,7 +147,7 @@ export const templateRepo = {
       updatedAt: now(),
       fields: item.fields.map((f) => ({ ...f, id: uid() })),
     };
-    return this.save(copy);
+    return this.save(copy, user);
   },
 };
 
@@ -289,6 +291,8 @@ export const protocolRepo = {
       ([k, v]) => [new FieldPath('answers', fieldId, k), v === undefined ? undefined : stripUndefined(v)],
     );
     entries.push(['status', next.status], ['updatedAt', stamp]);
+    // Zmena odpovede ruší skoršie potvrdenie kontrolného bodu TK.
+    if (p.inspections?.[fieldId]) entries.push([new FieldPath('inspections', fieldId), undefined]);
     const batch = writeBatch(d);
     batch.update(protocolRef(d, p.trainsetId, p.id), ...fieldArgs(entries));
     batch.update(trainsetRef(d, p.trainsetId), new FieldPath('protocolIndex', p.id), stripUndefined(summarize(next)), 'updatedAt', stamp);
@@ -326,15 +330,72 @@ export const protocolRepo = {
     const d = await ready();
     const stamp = now();
     const entry: ProtocolHistoryEntry = { id: uid(), action: 'reopened', note: reason, createdAt: stamp, user };
-    const next: ProtocolInstance = { ...p, status: 'in_progress', closedAt: undefined, closedBy: undefined, updatedAt: stamp };
+    const next: ProtocolInstance = {
+      ...p,
+      status: 'in_progress',
+      closedAt: undefined,
+      closedBy: undefined,
+      approvedAt: undefined,
+      approvedBy: undefined,
+      returnNote: undefined,
+      updatedAt: stamp,
+    };
     const batch = writeBatch(d);
     batch.update(protocolRef(d, p.trainsetId, p.id), {
       status: 'in_progress',
       closedAt: deleteField(),
       closedBy: deleteField(),
+      approvedAt: deleteField(),
+      approvedBy: deleteField(),
+      returnNote: deleteField(),
       updatedAt: stamp,
       history: arrayUnion(entry),
     });
+    batch.update(trainsetRef(d, p.trainsetId), new FieldPath('protocolIndex', p.id), stripUndefined(summarize(next)), 'updatedAt', stamp);
+    await write(batch.commit());
+  },
+  /** Pracovník odovzdá vyplnený protokol kontrolórovi TK. */
+  async submit(p: ProtocolInstance, user: string) {
+    await this.transition(p, { status: 'review', submittedAt: now(), submittedBy: user, returnNote: undefined }, 'submitted', user);
+  },
+  /** Kontrolór schváli protokol – tým sa uzatvorí. */
+  async approve(p: ProtocolInstance, user: string) {
+    const stamp = now();
+    await this.transition(p, { status: 'closed', approvedAt: stamp, approvedBy: user, closedAt: stamp, closedBy: user }, 'approved', user);
+  },
+  /** Kontrolór vráti protokol na doplnenie s poznámkou. */
+  async returnToWorker(p: ProtocolInstance, user: string, note: string) {
+    await this.transition(p, { status: 'in_progress', returnNote: note }, 'returned', user, note);
+  },
+  /** Potvrdenie alebo zrušenie potvrdenia kontrolného bodu TK. */
+  async confirmInspection(p: ProtocolInstance, fieldId: string, user: string, confirmed: boolean) {
+    const d = await ready();
+    const stamp = now();
+    await write(
+      updateDoc(
+        protocolRef(d, p.trainsetId, p.id),
+        new FieldPath('inspections', fieldId),
+        confirmed ? { by: user, at: stamp } : deleteField(),
+        'updatedAt',
+        stamp,
+      ),
+    );
+  },
+  async transition(
+    p: ProtocolInstance,
+    patch: Partial<ProtocolInstance>,
+    action: ProtocolHistoryEntry['action'],
+    user: string,
+    note?: string,
+  ) {
+    const d = await ready();
+    const stamp = now();
+    const entry = stripUndefined<ProtocolHistoryEntry>({ id: uid(), action, note, createdAt: stamp, user });
+    const next: ProtocolInstance = { ...p, ...patch, updatedAt: stamp };
+    const entries: [FieldPath | string, unknown][] = Object.entries(patch).map(([k, v]) => [k, v]);
+    entries.push(['updatedAt', stamp], ['history', arrayUnion(entry)]);
+    const batch = writeBatch(d);
+    batch.update(protocolRef(d, p.trainsetId, p.id), ...fieldArgs(entries));
     batch.update(trainsetRef(d, p.trainsetId), new FieldPath('protocolIndex', p.id), stripUndefined(summarize(next)), 'updatedAt', stamp);
     await write(batch.commit());
   },
@@ -491,12 +552,13 @@ function normalizeFinding(raw: Partial<Finding> & { id: string }): Finding {
     category: '',
     description: '',
     priority: 'medium',
-    status: 'new',
     number: '',
     trainsetId: '',
     createdAt: '',
     updatedAt: '',
     ...raw,
+    // Stav „Overené“ bol zlúčený s „Uzatvorené“.
+    status: (raw.status as string) === 'verified' ? 'closed' : raw.status || 'new',
   } as Finding;
 }
 
@@ -534,7 +596,14 @@ async function nextFindingNumber(d: Firestore): Promise<string> {
   }
 }
 
-export type NewFindingInput = Pick<Finding, 'labelNumber' | 'trainsetId' | 'vehicleId' | 'location' | 'category' | 'description' | 'priority'>;
+function historyEntry(action: FindingHistoryEntry['action'], note: string, user: AppUser, stamp: string): FindingHistoryEntry {
+  return stripUndefined({ id: uid(), action, note, createdAt: stamp, user: user.name, userId: user.id });
+}
+
+export type NewFindingInput = Pick<
+  Finding,
+  'labelNumber' | 'trainsetId' | 'vehicleId' | 'groupId' | 'location' | 'category' | 'description' | 'priority'
+>;
 
 export const findingRepo = {
   async list(): Promise<Finding[]> {
@@ -566,7 +635,7 @@ export const findingRepo = {
       unsubscribe();
     };
   },
-  async create(input: NewFindingInput, photos: Blob[], user: string): Promise<string> {
+  async create(input: NewFindingInput, photos: Blob[], user: AppUser): Promise<string> {
     const d = await ready();
     const number = await nextFindingNumber(d);
     const stamp = now();
@@ -580,21 +649,63 @@ export const findingRepo = {
       repairDescription: '',
       createdAt: stamp,
       updatedAt: stamp,
-      createdBy: user,
-      history: [{ id: uid(), action: 'created', note: 'Chyba zaevidovaná', createdAt: stamp, user }],
+      createdBy: user.name,
+      createdById: user.id,
+      history: [{ id: uid(), action: 'created', note: 'Chyba zaevidovaná', createdAt: stamp, user: user.name, userId: user.id }],
     };
     await write(setDoc(findingRef(d, finding.id), stripUndefined(finding)));
     if (photos.length) await queuePhotos(`findings/${finding.id}`, ['beforePhotos'], `findings/${finding.id}`, photos);
     return finding.id;
   },
-  async changeStatus(item: Finding, status: FindingStatus, note: string, user: string, extra: { repairDescription?: string } = {}) {
+  async changeStatus(item: Finding, status: FindingStatus, note: string, user: AppUser) {
     const d = await ready();
     const stamp = now();
-    const entry: FindingHistoryEntry = stripUndefined({ id: uid(), action: status, note, createdAt: stamp, user });
+    const entry = historyEntry(status, note, user, stamp);
+    await write(updateDoc(findingRef(d, item.id), { status, updatedAt: stamp, history: arrayUnion(entry) }));
+  },
+  /** Pridelí (alebo prepridelí) opravu konkrétnemu pracovníkovi. */
+  async assign(item: Finding, assignee: AppUser, note: string, user: AppUser) {
+    const d = await ready();
+    const stamp = now();
+    const again = item.status !== 'new';
+    const text = `${again ? 'Nové pridelenie' : 'Pridelené'}: ${assignee.name}${note ? ` – ${note}` : ''}`;
+    const entry = historyEntry(again ? 'reassigned' : 'assigned', text, user, stamp);
+    await write(
+      updateDoc(findingRef(d, item.id), {
+        status: item.status === 'new' ? 'assigned' : item.status,
+        assignedTo: assignee.id,
+        assignedToName: assignee.name,
+        updatedAt: stamp,
+        history: arrayUnion(entry),
+      }),
+    );
+  },
+  /** Úprava základných údajov chyby. Do histórie sa zapíše, čo sa zmenilo. */
+  async updateDetails(item: Finding, patch: Partial<NewFindingInput>, changes: string[], user: AppUser) {
+    if (!changes.length) return;
+    const d = await ready();
+    const stamp = now();
+    const entry = historyEntry('edited', `Upravené: ${changes.join(', ')}`, user, stamp);
+    const data: Record<string, unknown> = { updatedAt: stamp, history: arrayUnion(entry) };
+    for (const [k, v] of Object.entries(patch))
+      data[k] = v === undefined || v === '' ? (k === 'vehicleId' || k === 'groupId' ? deleteField() : '') : v;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- typ UpdateData z Firestore neprijíma unknown
-    const patch: Record<string, any> = { status, updatedAt: stamp, history: arrayUnion(entry) };
-    if (extra.repairDescription !== undefined) patch.repairDescription = extra.repairDescription;
-    await write(updateDoc(findingRef(d, item.id), patch));
+    await write(updateDoc(findingRef(d, item.id), data as Record<string, any>));
+  },
+  async saveAssessment(item: Finding, technicalAssessment: string, proposedSolution: string, user: AppUser) {
+    const d = await ready();
+    const stamp = now();
+    const entry = historyEntry('assessed', 'Technické posúdenie uložené', user, stamp);
+    await write(
+      updateDoc(findingRef(d, item.id), {
+        technicalAssessment,
+        proposedSolution,
+        assessedBy: user.name,
+        assessedAt: stamp,
+        updatedAt: stamp,
+        history: arrayUnion(entry),
+      }),
+    );
   },
   async saveRepairDescription(item: Finding, repairDescription: string) {
     const d = await ready();
@@ -614,5 +725,38 @@ export const findingRepo = {
     await Promise.all([...(item.beforePhotos || []), ...(item.afterPhotos || [])].map(deleteStorageUrl));
     await deleteStorageFolder(`findings/${item.id}`);
     await write(writeBatch(d).delete(findingRef(d, item.id)).commit());
+  },
+};
+
+// ---------------------------------------------------------------- používatelia
+
+export const userRepo = {
+  async list(): Promise<AppUser[]> {
+    const d = await ready();
+    const snap = await getDocs(collection(d, 'users'));
+    return snap.docs.map((x) => ({ ...(x.data() as AppUser), id: x.id })).sort((a, b) => a.name.localeCompare(b.name, 'sk'));
+  },
+  async get(id: string): Promise<AppUser | undefined> {
+    const d = await ready();
+    const snap = await getDoc(doc(d, 'users', id));
+    return snap.exists() ? { ...(snap.data() as AppUser), id } : undefined;
+  },
+  async save(user: AppUser) {
+    const d = await ready();
+    await write(setDoc(doc(d, 'users', user.id), stripUndefined({ ...user, updatedAt: now() })));
+  },
+};
+
+// ---------------------------------------------------------------- pracovné skupiny
+
+export const groupRepo = {
+  async list(): Promise<WorkGroup[]> {
+    const d = await ready();
+    const snap = await getDocs(collection(d, 'workGroups'));
+    return snap.docs.map((x) => ({ ...(x.data() as WorkGroup), id: x.id })).sort((a, b) => a.name.localeCompare(b.name, 'sk'));
+  },
+  async save(group: WorkGroup) {
+    const d = await ready();
+    await write(setDoc(doc(d, 'workGroups', group.id), stripUndefined({ ...group, updatedAt: now() })));
   },
 };
