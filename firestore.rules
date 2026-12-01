@@ -11,6 +11,9 @@ service cloud.firestore {
     }
     match /protocolPackages/{id} { allow read, write: if signedIn(); }
     match /findings/{id} { allow read, write: if signedIn(); }
+    // Používatelia a roly (pilot – oprávnenia kontroluje aplikácia)
+    match /users/{id} { allow read, write: if signedIn(); }
+    match /workGroups/{id} { allow read, write: if signedIn(); }
     // Počítadlá čísel chýb (TK-RR-NNNN)
     match /counters/{id} { allow read, write: if signedIn(); }
     // Systémové značky (napr. ukážkové šablóny už boli vložené)

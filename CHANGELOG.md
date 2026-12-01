@@ -1,5 +1,54 @@
 # CHANGELOG
 
+## v0.8.0-alpha.1
+### Kontrolór TK
+- Nová rola Kontrolór TK: nahlasuje chyby, potvrdzuje ich odstránenie alebo ich vracia na opravu, schvaľuje protokoly.
+- Majster už chyby nepotvrdzuje – ostáva mu prideľovanie a úprava údajov.
+- Stavy „Overené“ a „Uzatvorené“ sú zlúčené: potvrdením kontrolóra sa chyba uzatvorí.
+  Staré chyby v stave „Overené“ sa zobrazujú ako uzatvorené.
+
+### Schvaľovanie protokolov
+- V šablóne sa nastavuje: bez schválenia / kontrolór schvaľuje celý protokol / kontrolné body TK.
+- Pracovník odovzdá protokol na kontrolu; kontrolór ho schváli (uzatvorí) alebo vráti s poznámkou.
+- Kontrolné body TK potvrdzuje kontrolór jednotlivo; zmena odpovede potvrdenie zruší.
+- Tlač: riadok „Skontroloval TK“ a označenie potvrdených kontrolných bodov.
+
+### Pracovné skupiny
+- Administrátor spravuje skupiny a priraďuje do nich používateľov (stránka Používatelia).
+- Šablóna a chyba môžu mať skupinu. Pracovník a majster vidia svoju skupinu, hlavný majster,
+  kontrolór, TPV a PM všetky. Používateľ bez skupiny vidí všetko.
+- Opravu chyby možno prideliť členom skupiny chyby.
+
+### Moje úlohy a pripravenosť
+- Stránka Moje úlohy s počítadlom v hlavičke (opraviť, doplniť vrátené, prideliť, potvrdiť, schváliť).
+- Pripravenosť súprav na odovzdanie (hlavný majster, PM): neuzatvorené protokoly a otvorené chyby
+  s kritickou/vysokou závažnosťou bránia odovzdaniu; ostatné chyby sú upozornenie.
+
+### Reporty a šablóny
+- Export nezhôd za vozidlo alebo celú súpravu, s odkazmi na fotky a so stavom riešenia podľa výstupného protokolu.
+- V reporte chýb stĺpec „Potvrdil TK“.
+- Šablóna eviduje, kto a kedy ju naposledy upravil.
+
+## v0.7.0-alpha.1
+### Používatelia a roly
+- Prihlásenie výberom mena zo zoznamu (voliteľne s PIN-om); pri prvom spustení sa vytvorí administrátor.
+- Roly: pracovník, majster, hlavný majster, projektový manažér, pracovník TPV, administrátor.
+  Matica oprávnení je v `src/lib/permissions.ts` a prehľadne na stránke Používatelia.
+- Stránka Používatelia (administrátor): pridanie, zmena roly, deaktivácia, PIN.
+- Menu, tlačidlá a stránky sa zobrazujú podľa oprávnení; bez oprávnenia sa protokol dá len prezerať.
+- Pilot: oprávnenia kontroluje aplikácia, nie server.
+
+### Evidencia chýb
+- Úprava údajov chyby (nálepka, súprava, vozidlo, miesto, kategória, závažnosť, popis) so záznamom zmien v histórii.
+- Prideľovanie opravy konkrétnemu pracovníkovi, zmena pridelenia, filter „Len pridelené mne“.
+- Technické posúdenie a navrhované riešenie (pracovník TPV).
+- Kontrola „overuje iný pracovník“ podľa používateľa, nie podľa mena.
+
+### Reporty
+- Stránka Reporty s filtrom súpravy, obdobia a stavu.
+- Excel chybovosti: súhrn podľa stavu, závažnosti, kategórie a súpravy + detail chýb s dátumami a dobou otvorenia.
+- Excel protokolov: prehľad protokolov + zoznam všetkých nezhôd (NOK) s predpisom a nameranou hodnotou.
+
 ## v0.6.0-alpha.4
 Opravy z revízie kódu. Prihlásenie (anonymné) a model oprávnení zostávajú bez zmeny.
 

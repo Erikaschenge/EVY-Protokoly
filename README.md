@@ -3,8 +3,15 @@
 Pilotná webová aplikácia pre kontrolné, meracie, výrobné a skúšobné protokoly železničných vozidiel
 a pre evidenciu chýb vozňov. Beží na GitHub Pages, údaje ukladá do Firebase (Firestore + Storage).
 
-> **Pilot bez citlivých dát.** Prihlásenie je anonymné a každý prihlásený používateľ má prístup ku
-> všetkým údajom. Pred produkčným nasadením je potrebné firemné prihlásenie a pravidlá podľa rolí.
+> **Pilot bez citlivých dát.** Používateľ sa prihlási výberom mena (voliteľne s PIN-om) a roly
+> kontroluje aplikácia. Databáza je technicky prístupná komukoľvek s odkazom. Produkčná verzia
+> pobeží na firemnom serveri s firemným prihlásením a kontrolou oprávnení na serveri.
+
+## Roly
+Pracovník, majster, hlavný majster, kontrolór TK, projektový manažér, pracovník TPV a administrátor.
+Používatelia môžu patriť do pracovných skupín – majster a pracovník potom vidia len protokoly a chyby svojej skupiny.
+Oprávnenia jednotlivých rolí sú v `src/lib/permissions.ts`; prehľad zobrazuje stránka Používatelia.
+Pri prvom spustení s prázdnou databázou sa vytvorí účet administrátora.
 
 ## Funkcie
 - súpravy/zákazky s vozidlami a balíkmi protokolov,
@@ -55,6 +62,8 @@ Kód formátujte cez `npm run format` (Prettier).
 | `findings/{id}` | evidované chyby |
 | `counters/findings-RR` | počítadlo čísel chýb pre rok RR |
 | `system/seed` | značka, že ukážkové šablóny už boli vložené |
+| `users/{id}` | používatelia, ich roly a pracovné skupiny |
+| `workGroups/{id}` | pracovné skupiny |
 
 Súpravy zo staršej verzie (protokoly vnútri dokumentu súpravy) sa pri prvom otvorení automaticky
 prevedú do podkolekcie `protocols`.
