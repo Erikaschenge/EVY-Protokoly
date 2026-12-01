@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { clearSaveError, subscribeSaveState, type SaveState } from '../lib/saveTracker';
-import { askWorker, useWorker } from '../lib/worker';
+import { can, ROLE_LABEL } from '../lib/permissions';
+import { signOut, useSession } from '../lib/session';
+import { useTasks } from '../lib/taskStore';
 import { retryFailedUploads, subscribeUploadQueue, type QueueSummary } from '../services/uploadQueue';
 
 function SaveIndicator() {
@@ -34,16 +36,34 @@ function UploadIndicator() {
   );
 }
 
-function WorkerBadge() {
-  const name = useWorker();
+function TaskBadge() {
+  const { tasks } = useTasks();
   return (
-    <button type="button" className="workerBadge" onClick={() => askWorker()} title="Zmeniť meno pracovníka">
-      {name ? `Pracovník: ${name}` : 'Zadať meno pracovníka'}
+    <Link to="/tasks" className={`taskBadge${tasks.length ? ' has' : ''}`}>
+      Moje úlohy{tasks.length ? ` (${tasks.length})` : ''}
+    </Link>
+  );
+}
+
+function UserBadge() {
+  const user = useSession();
+  if (!user) return null;
+  return (
+    <button
+      type="button"
+      className="workerBadge"
+      title="Odhlásiť sa"
+      onClick={() => {
+        if (window.confirm(`Odhlásiť používateľa ${user.name}?`)) signOut();
+      }}
+    >
+      {user.name} • {ROLE_LABEL[user.role]} • Odhlásiť
     </button>
   );
 }
 
 export function Shell({ title, children }: { title: string; children: ReactNode }) {
+  const user = useSession();
   return (
     <>
       <header>
@@ -52,14 +72,18 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
           <span>Digitálne protokoly</span>
         </Link>
         <nav>
+          <TaskBadge />
           <Link to="/">Súpravy</Link>
-          <Link to="/templates">Správa protokolov</Link>
+          {can(user, 'template.manage') && <Link to="/templates">Správa protokolov</Link>}
           <Link to="/findings">Evidencia chýb</Link>
+          {can(user, 'readiness.view') && <Link to="/readiness">Pripravenosť</Link>}
+          {can(user, 'reports.export') && <Link to="/reports">Reporty</Link>}
+          {can(user, 'users.manage') && <Link to="/users">Používatelia</Link>}
         </nav>
         <div className="headerStatus">
           <SaveIndicator />
           <UploadIndicator />
-          <WorkerBadge />
+          <UserBadge />
         </div>
         <b className="appVersion">v{__APP_VERSION__}</b>
       </header>

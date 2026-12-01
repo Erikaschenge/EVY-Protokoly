@@ -9,11 +9,17 @@ import {
   requiredPhotos,
   ruleText,
 } from '../lib/protocolLogic';
-import type { Answer, FieldDef, NdtItem, ResultValue } from '../types';
+import type { Answer, FieldDef, InspectionConfirm, NdtItem, ResultValue } from '../types';
 import { PhotoButton, PhotoStrip, type QueuedPhoto } from './Photos';
 import { DebouncedText } from './ui';
 
 type Patch = Partial<Omit<Answer, 'photos' | 'fieldId'>>;
+
+export type InspectionProps = {
+  confirmed?: InspectionConfirm;
+  canConfirm: boolean;
+  onToggle: (confirmed: boolean) => void;
+};
 
 function Seg<T extends string | number>({
   options,
@@ -96,6 +102,7 @@ export function Field({
   queued,
   light,
   onError,
+  inspection,
 }: {
   f: FieldDef;
   a?: Answer;
@@ -106,6 +113,8 @@ export function Field({
   queued: QueuedPhoto[];
   light: (url: string) => void;
   onError: (message: string) => void;
+  /** Vyplnené iba pre kontrolný bod TK */
+  inspection?: InspectionProps;
 }) {
   const [invalidNumber, setInvalidNumber] = useState(false);
   const photos = a?.photos || [];
@@ -142,7 +151,10 @@ export function Field({
           {f.label}
           {f.required && <span className="requiredMark" title="Povinný bod"> *</span>}
         </b>
-        {a?.result && <span className={`badge ${a.result.toLowerCase()}`}>{a.result === 'NA' ? 'N/A' : a.result}</span>}
+        <span className="fieldBadges">
+          {inspection && <span className={`badge tk${inspection.confirmed ? ' done' : ''}`}>Kontrolný bod TK</span>}
+          {a?.result && <span className={`badge ${a.result.toLowerCase()}`}>{a.result === 'NA' ? 'N/A' : a.result}</span>}
+        </span>
       </div>
       {meta && <small className="fieldMeta">{meta}</small>}
       {f.help && <p className="fieldHelp">{f.help}</p>}
@@ -280,6 +292,23 @@ export function Field({
             disabled={locked}
             onCommit={(v) => change({ note: v.trim() === '' ? undefined : v })}
           />
+        </div>
+      )}
+
+      {inspection && (inspection.confirmed || inspection.canConfirm) && (
+        <div className={`inspectionRow${inspection.confirmed ? ' done' : ''}`}>
+          {inspection.confirmed ? (
+            <span>
+              Potvrdil TK: <b>{inspection.confirmed.by}</b>, {new Date(inspection.confirmed.at).toLocaleString('sk-SK')}
+            </span>
+          ) : (
+            <span>Čaká na potvrdenie kontrolórom TK</span>
+          )}
+          {inspection.canConfirm && (
+            <button type="button" className={inspection.confirmed ? 'secondary small' : 'small'} onClick={() => inspection.onToggle(!inspection.confirmed)}>
+              {inspection.confirmed ? 'Zrušiť potvrdenie' : 'Potvrdiť vykonanie'}
+            </button>
+          )}
         </div>
       )}
 

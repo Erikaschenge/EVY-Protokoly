@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { PROTOCOL_STATUS_LABEL } from '../lib/labels';
 import type { ProtocolStatus } from '../types';
 
 export function Select({
@@ -60,15 +61,8 @@ export function Checks({
   );
 }
 
-const STATUS_LABEL: Record<ProtocolStatus, string> = {
-  not_started: 'Nezačatý',
-  in_progress: 'Rozpracovaný',
-  review: 'Na overenie',
-  closed: 'Uzatvorený',
-};
-
 export function Status({ value }: { value: ProtocolStatus }) {
-  return <em className={`status ${value}`}>{STATUS_LABEL[value] || value}</em>;
+  return <em className={`status ${value}`}>{PROTOCOL_STATUS_LABEL[value] || value}</em>;
 }
 
 export const TEMPLATE_STATUS_LABEL: Record<string, string> = { draft: 'Návrh', active: 'Aktívny', archived: 'Archívny' };
