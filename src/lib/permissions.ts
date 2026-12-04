@@ -66,10 +66,8 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   foreman: FOREMAN,
   head_foreman: HEAD_FOREMAN,
   inspector: ['finding.create', 'finding.verify', 'protocol.approve', 'groups.all'],
-  project_manager: ['finding.create', 'reports.export', 'readiness.view', 'groups.all'],
+  project_manager: ['set.manage', 'set.delete', 'finding.create', 'reports.export', 'readiness.view', 'groups.all'],
   tpv: [
-    'set.manage',
-    'set.delete',
     'protocol.add',
     'protocol.delete',
     'template.manage',
