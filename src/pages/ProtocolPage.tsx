@@ -153,8 +153,22 @@ export function ProtocolPage() {
     const inSection = fields.filter((f) => f.section === sec);
     const missing = missingForFields(inSection, p.answers, pendingCount).length;
     const nok = inSection.filter((f) => p.answers[f.id]?.result === 'NOK').length;
-    return { missing, nok };
+    const tk = pendingPoints.filter((f) => f.section === sec).length;
+    return { missing, nok, tk };
   };
+
+  /** Prejde na kapitolu bodu a zvýrazní ho. */
+  const goTo = (f: FieldDef) => {
+    setSection(f.section);
+    window.setTimeout(() => {
+      const el = document.getElementById(`field-${f.id}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('flash');
+      window.setTimeout(() => el.classList.remove('flash'), 1600);
+    }, 80);
+  };
+  const nokFields = fields.filter((f) => p.answers[f.id]?.result === 'NOK');
 
   /** Kontrola úplnosti pred uzatvorením / odovzdaním na kontrolu. */
   const checkComplete = () => {
@@ -291,17 +305,53 @@ export function ProtocolPage() {
           <span>
             Odovzdané na kontrolu TK{p.submittedBy ? ` – ${p.submittedBy}` : ''}
             {p.submittedAt ? `, ${new Date(p.submittedAt).toLocaleString('sk-SK')}` : ''}.
-            {approval === 'points' && ` Nepotvrdené kontrolné body: ${pendingPoints.length}.`}
           </span>
           {canApprove && (
             <span className="reviewActions">
               <button type="button" className="danger" onClick={returnToWorker} disabled={action.busy}>
                 Vrátiť na doplnenie
               </button>
-              <button type="button" onClick={approve} disabled={action.busy || pendingPoints.length > 0}>
+              <button
+                type="button"
+                onClick={approve}
+                disabled={action.busy || pendingPoints.length > 0}
+                title={pendingPoints.length ? 'Najprv potvrďte všetky kontrolné body TK' : undefined}
+              >
                 Schváliť protokol
               </button>
             </span>
+          )}
+          {approval === 'points' && pendingPoints.length > 0 && (
+            <div className="reviewList">
+              <b>Nepotvrdené kontrolné body TK ({pendingPoints.length})</b>
+              {canApprove && <small>Kliknite na bod, overte ho a pri bode stlačte „Potvrdiť vykonanie“. Schváliť možno až po potvrdení všetkých.</small>}
+              <div className="reviewLinks">
+                {pendingPoints.map((f) => (
+                  <button type="button" key={f.id} className="linkChip tk" onClick={() => goTo(f)}>
+                    {f.label}
+                    <small>{f.section}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {nokFields.length > 0 && (
+            <div className="reviewList">
+              <b>Nezhody NOK ({nokFields.length})</b>
+              {canApprove && (
+                <small>
+                  NOK schváleniu nebráni – protokol ich zdokumentuje. Ak sa má nezhoda pred schválením odstrániť, vráťte protokol na doplnenie.
+                </small>
+              )}
+              <div className="reviewLinks">
+                {nokFields.map((f) => (
+                  <button type="button" key={f.id} className="linkChip nok" onClick={() => goTo(f)}>
+                    {f.label}
+                    <small>{f.section}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -351,6 +401,7 @@ export function ProtocolPage() {
               <button type="button" className={current === x ? 'active' : ''} onClick={() => setSection(x)} key={x}>
                 <span>{x}</span>
                 <small>
+                  {st.tk > 0 && inReview && <span className="tkCount">TK {st.tk} </span>}
                   {st.nok > 0 && <span className="warn">{st.nok} NOK </span>}
                   {st.missing > 0 ? `chýba ${st.missing}` : '✓'}
                 </small>
@@ -389,8 +440,8 @@ export function ProtocolPage() {
               );
             const f = block.field;
             return (
+              <div id={`field-${f.id}`} key={f.id} className="fieldAnchor">
               <Field
-                key={f.id}
                 f={f}
                 a={p.answers[f.id]}
                 locked={locked}
@@ -406,6 +457,7 @@ export function ProtocolPage() {
                     : undefined
                 }
               />
+              </div>
             );
           })}
         </section>
