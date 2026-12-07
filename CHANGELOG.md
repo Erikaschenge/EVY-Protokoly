@@ -1,6 +1,15 @@
 # CHANGELOG
 
+## v0.9.0-alpha.3
+- Editor šablóny je členený na **kapitoly**: kapitolu pridáte, premenujete, posuniete alebo odstránite;
+  body, informačné bloky a tabuľky pridávate priamo do kapitoly (nový bod sa už nepridáva na koniec protokolu).
+- Tabuľka sa v editore upravuje ako celok: nadpis, stĺpce, spoločné nastavenia riadkov a riadky v mriežke
+  (pevné hodnoty, piktogram, posun a odstránenie riadku); tabuľka sa posúva a presúva medzi kapitolami celá.
+- Obrázky kapitoly sú priamo v kapitole. Body možno presunúť do inej kapitoly výberom.
+- Šablóna si pamätá poradie kapitol aj prázdne kapitoly.
+
 ## v0.9.0-alpha.2
+- Tlač: tabuľky a bloky sa nedelia cez stranu, pokyny zostávajú pri svojej tabuľke.
 - Editor šablóny: tlačidlo **Náhľad protokolu** – vyskúšanie vypĺňania (nič sa neukladá) a náhľad tlače
   z aktuálneho, aj neuloženého stavu šablóny.
 
