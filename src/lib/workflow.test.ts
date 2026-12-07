@@ -60,6 +60,11 @@ describe('oprávnenia kontrolóra a majstra', () => {
     expect(can(user('foreman'), 'finding.assign')).toBe(true);
     expect(can(user('inspector'), 'protocol.fill')).toBe(false);
     expect(can(user('inspector'), 'protocol.approve')).toBe(true);
+    expect(can(user('project_manager'), 'set.manage')).toBe(true);
+    expect(can(user('project_manager'), 'set.delete')).toBe(true);
+    expect(can(user('tpv'), 'set.manage')).toBe(false);
+    expect(can(user('tpv'), 'set.delete')).toBe(false);
+    expect(can(user('admin'), 'set.delete')).toBe(true);
   });
   it('majster vidí len svoju skupinu, hlavný majster všetky', () => {
     expect(inMyGroups(user('foreman', ['elektro']), 'elektro')).toBe(true);
