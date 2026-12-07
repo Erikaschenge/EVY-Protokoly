@@ -248,6 +248,8 @@ export type AppUser = {
   active: boolean;
   /** SHA-256 odtlačok PIN-u; pilotná ochrana proti omylu, nie bezpečnostný mechanizmus */
   pinHash?: string;
+  /** Používateľovi už bola ponúknutá možnosť nastaviť si PIN (pri prvom prihlásení) */
+  pinPrompted?: boolean;
   /** Pracovné skupiny používateľa; bez skupiny vidí všetko */
   groupIds?: string[];
   createdAt: string;

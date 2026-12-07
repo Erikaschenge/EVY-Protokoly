@@ -753,6 +753,15 @@ export const userRepo = {
     const d = await ready();
     await write(writeBatch(d).delete(doc(d, 'users', id)).commit());
   },
+  /** Zmena vlastného PIN-u. pinHash null = PIN zrušiť. Mení len PIN, ostatné údaje (rola, skupiny) nie. */
+  async setOwnPin(id: string, pinHash: string | null) {
+    const d = await ready();
+    await write(updateDoc(doc(d, 'users', id), { pinHash: pinHash ?? deleteField(), pinPrompted: true, updatedAt: now() }));
+  },
+  async markPinPrompted(id: string) {
+    const d = await ready();
+    await write(updateDoc(doc(d, 'users', id), { pinPrompted: true, updatedAt: now() }));
+  },
 };
 
 // ---------------------------------------------------------------- pracovné skupiny

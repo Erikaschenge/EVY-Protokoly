@@ -7,6 +7,7 @@ import { useSession } from './lib/session';
 import { Dashboard } from './pages/Dashboard';
 import { FindingDetailPage, FindingEditorPage, FindingsPage } from './pages/FindingsPage';
 import { Login } from './pages/Login';
+import { PinOffer, SettingsPage } from './pages/Settings';
 import { NewSet } from './pages/NewSet';
 import { PackageEditor, PackageList } from './pages/Packages';
 import { PrintView } from './pages/PrintView';
@@ -44,6 +45,8 @@ function SessionGate({ children }: { children: ReactNode }) {
   const user = useSession();
   if (user === undefined) return <div className="fatal">Načítavam…</div>;
   if (!user) return <Login />;
+  // Pri prvom prihlásení bez PIN-u ponúknuť jeho nastavenie (len raz).
+  if (!user.pinHash && !user.pinPrompted) return <PinOffer user={user} />;
   return <>{children}</>;
 }
 
@@ -78,6 +81,7 @@ export default function App() {
       <Route path="/reports" element={<ReportsPage />} />
       <Route path="/readiness" element={<ReadinessPage />} />
       <Route path="/tasks" element={<TasksPage />} />
+      <Route path="/settings" element={<SettingsPage />} />
       <Route path="/users" element={<UsersPage />} />
       <Route path="/findings" element={<FindingsPage />} />
       <Route
