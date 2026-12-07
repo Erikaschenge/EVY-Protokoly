@@ -1,11 +1,16 @@
 # CHANGELOG
 
+## v0.9.0-alpha.4
+- Kontrola TK: v protokole odovzdanom na kontrolu sa zobrazí zoznam **nepotvrdených kontrolných bodov TK**
+  a **nezhôd NOK**; kliknutím sa otvorí príslušná kapitola a bod sa zvýrazní. V zozname kapitol je počet
+  nepotvrdených bodov („TK 2“).
+
 ## v0.9.0-alpha.3
 - Editor šablóny je členený na **kapitoly**: kapitolu pridáte, premenujete, posuniete alebo odstránite;
   body, informačné bloky a tabuľky pridávate priamo do kapitoly (nový bod sa už nepridáva na koniec protokolu).
 - Tabuľka sa v editore upravuje ako celok: nadpis, stĺpce, spoločné nastavenia riadkov a riadky v mriežke
   (pevné hodnoty, piktogram, posun a odstránenie riadku); tabuľka sa posúva a presúva medzi kapitolami celá.
-- Obrázky kapitoly sú priamo v kapitole. Body možno presunúť do inej kapitoly výberom.
+- Obrázky kapitoly sú priamo v kapitole. Pole „Kapitola“ pri bode odpadlo – bod patrí do kapitoly, v ktorej je; do inej ho presuniete voľbou „Presunúť do kapitoly…“ vedľa šípok.
 - Šablóna si pamätá poradie kapitol aj prázdne kapitoly.
 
 ## v0.9.0-alpha.2
