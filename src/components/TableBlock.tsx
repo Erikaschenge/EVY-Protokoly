@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { cellResult, columnHeader, formatNumber, isInputColumn, parseDecimal, requiredPhotos, ruleTextFor, tableRowResult } from '../lib/protocolLogic';
 import type { Answer, FieldDef, TableColumn, TableDef } from '../types';
-import { Seg } from './Field';
+import { Seg, type InspectionProps } from './Field';
 import { PhotoButton, PhotoStrip, type QueuedPhoto } from './Photos';
 import { DebouncedText } from './ui';
 
@@ -96,6 +96,7 @@ export function TableBlock({
   queued,
   light,
   onError,
+  inspection,
 }: {
   table: TableDef | undefined;
   rows: FieldDef[];
@@ -107,6 +108,8 @@ export function TableBlock({
   queued: Record<string, QueuedPhoto[]>;
   light: (url: string) => void;
   onError: (message: string) => void;
+  /** Kontrolný bod TK pre riadok (ak ním riadok je) */
+  inspection?: (f: FieldDef) => InspectionProps | undefined;
 }) {
   if (!table) return <div className="error">Tabuľka tohto bodu chýba v šablóne.</div>;
   const columns = table.columns;
@@ -135,6 +138,7 @@ export function TableBlock({
             const need = requiredPhotos(f, a);
             const photos = a?.photos || [];
             const q = queued[f.id] || [];
+            const tk = inspection?.(f);
             const setCell = (c: TableColumn, v: string | number | undefined) => {
               const next = { ...cells };
               if (v === undefined) delete next[c.id];
@@ -157,6 +161,18 @@ export function TableBlock({
                 ))}
                 <td data-label="Výsledok" className="resultCell">
                   {a?.result ? <span className={`badge ${a.result.toLowerCase()}`}>{isNA ? 'N/A' : a.result}</span> : f.required ? <span className="requiredMark">*</span> : ''}
+                  {tk && (
+                    <div className={`tkCell${tk.confirmed ? ' done' : ''}`}>
+                      <span className={`badge tk${tk.confirmed ? ' done' : ''}`} title={tk.confirmed ? `Potvrdil ${tk.confirmed.by}, ${new Date(tk.confirmed.at).toLocaleString('sk-SK')}` : 'Kontrolný bod TK – čaká na potvrdenie'}>
+                        {tk.confirmed ? `TK ✓ ${tk.confirmed.by}` : 'Kontrolný bod TK'}
+                      </span>
+                      {tk.canConfirm && (
+                        <button type="button" className={tk.confirmed ? 'secondary small' : 'small'} onClick={() => tk.onToggle(!tk.confirmed)}>
+                          {tk.confirmed ? 'Zrušiť potvrdenie' : 'Potvrdiť vykonanie'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {anyNA && f.allowNA && !locked && (
                     <button
                       type="button"
