@@ -45,6 +45,8 @@ export function fieldsFor(t: Template): FieldDef[] {
 
 /** Vstupné (vypĺňané) stĺpce tabuľky. */
 export const isInputColumn = (c: TableColumn) => c.kind !== 'fixed' && c.kind !== 'image';
+/** Stĺpce, ktoré musia byť vyplnené, aby bol riadok kompletný (textový stĺpec je poznámka – nepovinný). */
+const isRequiredColumn = (c: TableColumn) => isInputColumn(c) && c.kind !== 'text';
 
 /** Názov riadku tabuľky: zadaný názov, inak hodnoty pevných stĺpcov (napr. „S240 – 1/2“). */
 export function rowLabel(f: FieldDef, t: Template): string {
@@ -75,7 +77,8 @@ export function tableRowResult(table: TableDef | undefined, cells: Record<string
   const inputs = (table?.columns || []).filter(isInputColumn);
   const results = inputs.map((c) => cellResult(c, cells[c.id]));
   if (results.includes('NOK')) return 'NOK';
-  const complete = inputs.length > 0 && inputs.every((c) => filled(cells[c.id]));
+  const required = inputs.filter(isRequiredColumn);
+  const complete = required.length > 0 && required.every((c) => filled(cells[c.id]));
   return complete && results.includes('OK') ? 'OK' : undefined;
 }
 
@@ -206,8 +209,8 @@ export function isAnswered(f: FieldDef, a?: Answer): boolean {
       return items.length >= q && items.slice(0, q).every((x) => x.result === 'OK' || x.result === 'NOK');
     }
     case 'table_row': {
-      const inputs = (f.table?.columns || []).filter(isInputColumn);
-      return inputs.length > 0 && inputs.every((c) => filled(a.cells?.[c.id]));
+      const required = (f.table?.columns || []).filter(isRequiredColumn);
+      return required.length > 0 && required.every((c) => filled(a.cells?.[c.id]));
     }
     default:
       return typeof a.value === 'string' && a.value.trim() !== '';
