@@ -142,7 +142,7 @@ export function TableBlock({
               change(f, { cells: next, result: tableRowResult(table, next) });
             };
             return [
-              <tr key={f.id} className={a?.result === 'NOK' ? 'fail' : a?.result === 'OK' ? 'pass' : ''}>
+              <tr key={f.id} id={`field-${f.id}`} className={a?.result === 'NOK' ? 'fail' : a?.result === 'OK' ? 'pass' : ''}>
                 {columns.map((c) => (
                   <td key={c.id} data-label={columnHeader(c)} className={isInputColumn(c) ? 'inputCell' : 'fixedCell'}>
                     {c.kind === 'fixed' && (f.cells?.[c.id] || '')}
