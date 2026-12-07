@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v0.9.0-alpha.5
+- Oprava: kontrolný bod TK v **riadku tabuľky** sa dal označiť (import), ale kontrolór ho nemal ako potvrdiť,
+  takže protokol nešlo schváliť. Riadok teraz zobrazuje „Kontrolný bod TK“ s tlačidlom **Potvrdiť vykonanie**;
+  potvrdenie je aj v tlači. V editore tabuľky pribudol stĺpec **TK** na označenie riadku.
+- Textový stĺpec tabuľky (poznámka) je nepovinný – riadok je úplný aj bez neho.
+
 ## v0.9.0-alpha.4
 - Kontrola TK: v protokole odovzdanom na kontrolu sa zobrazí zoznam **nepotvrdených kontrolných bodov TK**
   a **nezhôd NOK**; kliknutím sa otvorí príslušná kapitola a bod sa zvýrazní. V zozname kapitol je počet
