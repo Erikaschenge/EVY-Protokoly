@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Field } from '../components/Field';
+import { InfoBlock } from '../components/RichText';
+import { TableBlock } from '../components/TableBlock';
+import { toBlocks } from '../lib/blocks';
 import { useQueuedPhotos } from '../components/Photos';
 import { Shell } from '../components/Shell';
 import { DebouncedText, ErrorBox, Lightbox, Notice, NotFound, Select, Status } from '../components/ui';
@@ -23,6 +26,7 @@ const HISTORY_LABEL: Record<string, string> = {
   submitted: 'Odovzdaný na kontrolu TK',
   approved: 'Schválený kontrolórom TK',
   returned: 'Vrátený kontrolórom na doplnenie',
+  spot_checked: 'Výberová kontrola vykonaná',
 };
 
 function useProtocol(sid: string, pid: string) {
@@ -128,6 +132,7 @@ export function ProtocolPage() {
   const locked = closed || inReview || !can('protocol.fill') || !myGroup;
   const canApprove = inReview && can('protocol.approve');
   const pendingPoints = unconfirmedInspections(p);
+  const spotPending = !!p.spotCheckRequired && !p.signatures?.spotCheck;
   const fields = fieldsFor(t);
   const sections = [...new Set(fields.map((f) => f.section))];
   const current = sections.includes(section) ? section : sections[0] || '';
@@ -175,12 +180,16 @@ export function ProtocolPage() {
     action.run(async () => {
       const user = requirePermission('protocol.close');
       checkComplete();
+      if (spotPending)
+        throw new Error('Protokol je vybraný na výberovú kontrolu. Pred odovzdaním ju musí potvrdiť majster alebo kontrolór TK.');
+      if (p.signatures?.spotCheck && p.signatures.spotCheck.name === user.name)
+        throw new Error('Výberovú kontrolu ste potvrdili vy – skúšku musí vykonať a odovzdať iný pracovník.');
       if (approval === 'none') {
-        await protocolRepo.close(p, user.name);
+        await protocolRepo.close(p, user);
         refreshTasks();
         n(`/sets/${s.id}/protocol/${p.id}/print`);
       } else {
-        await protocolRepo.submit(p, user.name);
+        await protocolRepo.submit(p, user);
         refreshTasks();
       }
     });
@@ -193,7 +202,7 @@ export function ProtocolPage() {
         setSection(pendingPoints[0].section);
         throw new Error(`Najprv potvrďte všetky kontrolné body TK (zostáva ${pendingPoints.length}: ${pendingPoints.slice(0, 3).map((f) => f.label).join(', ')}).`);
       }
-      await protocolRepo.approve(p, user.name);
+      await protocolRepo.approve(p, user);
       refreshTasks();
       n(`/sets/${s.id}/protocol/${p.id}/print`);
     });
@@ -211,6 +220,15 @@ export function ProtocolPage() {
     action.run(async () => {
       const user = requirePermission('protocol.approve');
       await protocolRepo.confirmInspection(p, f.id, user.name, confirmed);
+    });
+
+  const spotCheck = () =>
+    action.run(async () => {
+      const user = requirePermission('protocol.spotcheck');
+      if (p.signatures?.performed?.name === user.name) throw new Error('Výberovú kontrolu nemôže potvrdiť ten, kto skúšku vykonal.');
+      if (!window.confirm('Potvrdzujete, že ste boli pri skúške prítomný a skúška bola vykonaná správne?')) return;
+      await protocolRepo.spotCheck(p, user);
+      refreshTasks();
     });
 
   const reopen = () =>
@@ -246,6 +264,26 @@ export function ProtocolPage() {
       {p.status === 'in_progress' && p.returnNote && (
         <div className="returnedBanner">
           <b>Vrátené kontrolórom TK na doplnenie:</b> {p.returnNote}
+        </div>
+      )}
+      {p.spotCheckRequired && (
+        <div className={`spotBanner${spotPending ? '' : ' done'}`}>
+          {spotPending ? (
+            <span>
+              <b>Výberová kontrola:</b> protokol bol náhodne vybraný ({t.header.spotCheckPercent} %). Počas skúšky privolajte majstra alebo kontrolóra TK,
+              ktorý to potvrdí.
+            </span>
+          ) : (
+            <span>
+              Výberovú kontrolu vykonal <b>{p.signatures?.spotCheck?.name}</b>
+              {p.signatures?.spotCheck?.at ? `, ${new Date(p.signatures.spotCheck.at).toLocaleString('sk-SK')}` : ''}.
+            </span>
+          )}
+          {spotPending && !closed && can('protocol.spotcheck') && (
+            <button type="button" onClick={spotCheck} disabled={action.busy}>
+              Potvrdiť výberovú kontrolu
+            </button>
+          )}
         </div>
       )}
       {inReview && (
@@ -331,9 +369,26 @@ export function ProtocolPage() {
               ))}
             </div>
           )}
-          {fields
-            .filter((f) => f.section === current)
-            .map((f) => (
+          {toBlocks(fields.filter((f) => f.section === current)).map((block) => {
+            if (block.kind === 'info') return <InfoBlock key={block.field.id} title={block.field.label} text={block.field.help} />;
+            if (block.kind === 'table')
+              return (
+                <TableBlock
+                  key={`${block.tableId}-${block.rows[0].id}`}
+                  table={block.table}
+                  rows={block.rows}
+                  answers={p.answers}
+                  locked={locked}
+                  change={(f, patch) => answer(f, patch)}
+                  addPhotos={(f, blobs) => protocolRepo.addPhotos(p, f.id, blobs)}
+                  removePhoto={(f, url) => protocolRepo.removePhoto(p, f.id, url).catch(fail)}
+                  queued={queued}
+                  light={setLight}
+                  onError={(m) => action.setError(m)}
+                />
+              );
+            const f = block.field;
+            return (
               <Field
                 key={f.id}
                 f={f}
@@ -351,7 +406,8 @@ export function ProtocolPage() {
                     : undefined
                 }
               />
-            ))}
+            );
+          })}
         </section>
       </div>
       {p.history.length > 0 && (

@@ -10,7 +10,20 @@ import { defaultUnitSlots, singleVehicleSlot } from '../lib/templateDefaults';
 import { APPROVAL_LABEL } from '../lib/labels';
 import { requirePermission } from '../lib/session';
 import { groupRepo, templateRepo } from '../repository';
-import type { ApprovalMode, EvalRule, FieldDef, FieldType, MeasuringMode, PhotoMode, RuleKind, Template, TemplateStatus } from '../types';
+import type {
+  ApprovalMode,
+  EvalRule,
+  FieldDef,
+  FieldType,
+  MeasuringMode,
+  PhotoMode,
+  RuleKind,
+  TableColumn,
+  TableColumnKind,
+  TableDef,
+  Template,
+  TemplateStatus,
+} from '../types';
 
 const TYPE_LABEL: Record<FieldType, string> = {
   ok_nok: 'OK / NOK / N/A',
@@ -23,6 +36,16 @@ const TYPE_LABEL: Record<FieldType, string> = {
   datetime: 'Dátum a čas',
   binary: 'Stav 0/1',
   ndt: 'Defektoskopia (NDT)',
+  table_row: 'Riadok tabuľky',
+  info: 'Informačný blok (pokyny, upozornenia)',
+};
+const COLUMN_KIND_LABEL: Record<TableColumnKind, string> = {
+  fixed: 'Pevný text (zo šablóny)',
+  image: 'Obrázok / piktogram',
+  number: 'Číslo (meranie)',
+  ok_nok: 'OK / NOK (vyhovuje)',
+  binary: 'Stav 0/1 (napr. svieti/nesvieti)',
+  text: 'Text',
 };
 const RULE_LABEL: [RuleKind, string][] = [
   ['none', 'Bez automatického vyhodnotenia'],
@@ -129,6 +152,179 @@ function OptionsInput({ label, value, onChange, placeholder }: { label: string; 
   );
 }
 
+function ColumnEditor({ c, set, remove, move, first, last }: { c: TableColumn; set: (p: Partial<TableColumn>) => void; remove: () => void; move: (d: -1 | 1) => void; first: boolean; last: boolean }) {
+  const pseudo: FieldDef = { id: c.id, section: '', label: c.label, type: 'number', rule: c.rule, unit: c.unit };
+  return (
+    <div className="columnRow">
+      <label>
+        Názov stĺpca
+        <input value={c.label} onChange={(e) => set({ label: e.target.value })} />
+      </label>
+      <label>
+        Druh
+        <select value={c.kind} onChange={(e) => set({ kind: e.target.value as TableColumnKind })}>
+          {(Object.keys(COLUMN_KIND_LABEL) as TableColumnKind[]).map((k) => (
+            <option key={k} value={k}>
+              {COLUMN_KIND_LABEL[k]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {c.kind === 'number' && <RuleEditor f={pseudo} patch={(p) => set({ rule: p.rule ?? c.rule, unit: 'unit' in p ? p.unit : c.unit })} />}
+      {c.kind === 'binary' && (
+        <>
+          <label>
+            Význam 1
+            <input value={c.oneMeaning || ''} placeholder="napr. svieti" onChange={(e) => set({ oneMeaning: e.target.value || undefined })} />
+          </label>
+          <label>
+            Význam 0
+            <input value={c.zeroMeaning || ''} placeholder="napr. nesvieti" onChange={(e) => set({ zeroMeaning: e.target.value || undefined })} />
+          </label>
+          <label>
+            Očakávaný stav
+            <select
+              value={c.expectedBinary === undefined ? '' : String(c.expectedBinary)}
+              onChange={(e) => set({ expectedBinary: e.target.value === '' ? undefined : (Number(e.target.value) as 0 | 1) })}
+            >
+              <option value="">Bez vyhodnotenia (len záznam)</option>
+              <option value="1">1{c.oneMeaning ? ` – ${c.oneMeaning}` : ''}</option>
+              <option value="0">0{c.zeroMeaning ? ` – ${c.zeroMeaning}` : ''}</option>
+            </select>
+          </label>
+        </>
+      )}
+      <div className="editorActions">
+        <button type="button" className="secondary small" disabled={first} onClick={() => move(-1)} aria-label="Stĺpec doľava">
+          ←
+        </button>
+        <button type="button" className="secondary small" disabled={last} onClick={() => move(1)} aria-label="Stĺpec doprava">
+          →
+        </button>
+        <button type="button" className="danger small" onClick={remove}>
+          Odstrániť stĺpec
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TablesEditor({ t, setT }: { t: Template; setT: (t: Template) => void }) {
+  const tables = t.tables || [];
+  const setTable = (id: string, p: Partial<TableDef>) => setT({ ...t, tables: tables.map((x) => (x.id === id ? { ...x, ...p } : x)) });
+  return (
+    <>
+      <h2>Tabuľky ({tables.length})</h2>
+      <p className="subjectLine">
+        Tabuľka určuje stĺpce pre body typu „Riadok tabuľky“ – napr. Spínač, Poloha (pevný text) a Teplota skla, Signálka, Vyhovuje (vypĺňa pracovník).
+      </p>
+      {tables.map((table) => {
+        const used = t.fields.filter((f) => f.tableId === table.id).length;
+        const setCol = (cid: string, p: Partial<TableColumn>) => setTable(table.id, { columns: table.columns.map((c) => (c.id === cid ? { ...c, ...p } : c)) });
+        return (
+          <section className="editorCard" key={table.id}>
+            <div className="chapterHead">
+              <label className="wide">
+                Nadpis tabuľky
+                <input value={table.title} onChange={(e) => setTable(table.id, { title: e.target.value })} />
+              </label>
+              <small>{used} riadkov</small>
+            </div>
+            {table.columns.map((c, i) => (
+              <ColumnEditor
+                key={c.id}
+                c={c}
+                first={i === 0}
+                last={i === table.columns.length - 1}
+                set={(p) => setCol(c.id, p)}
+                remove={() => setTable(table.id, { columns: table.columns.filter((x) => x.id !== c.id) })}
+                move={(d) => {
+                  const cols = [...table.columns];
+                  const [x] = cols.splice(i, 1);
+                  cols.splice(i + d, 0, x);
+                  setTable(table.id, { columns: cols });
+                }}
+              />
+            ))}
+            <div className="toolbar">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setTable(table.id, { columns: [...table.columns, { id: uid(), label: 'Nový stĺpec', kind: 'fixed' }] })}
+              >
+                + Pridať stĺpec
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  const rowId = uid();
+                  setT({
+                    ...t,
+                    tables,
+                    fields: [
+                      ...t.fields,
+                      {
+                        id: rowId,
+                        section: t.fields.find((f) => f.tableId === table.id)?.section || t.fields[t.fields.length - 1]?.section || 'Nová sekcia',
+                        label: '',
+                        type: 'table_row',
+                        tableId: table.id,
+                        cells: {},
+                        required: true,
+                        allowNA: false,
+                        photoMode: 'on_fail',
+                        minPhotos: 1,
+                        scope: 'inspection',
+                      },
+                    ],
+                  });
+                }}
+              >
+                + Pridať riadok tabuľky
+              </button>
+              <button
+                type="button"
+                className="danger"
+                disabled={used > 0}
+                title={used ? 'Najprv odstráňte riadky tejto tabuľky' : undefined}
+                onClick={() => setT({ ...t, tables: tables.filter((x) => x.id !== table.id) })}
+              >
+                Odstrániť tabuľku
+              </button>
+            </div>
+          </section>
+        );
+      })}
+      <div className="toolbar">
+        <button
+          type="button"
+          className="secondary"
+          onClick={() =>
+            setT({
+              ...t,
+              tables: [
+                ...tables,
+                {
+                  id: uid(),
+                  title: 'Nová tabuľka',
+                  columns: [
+                    { id: uid(), label: 'Spínač', kind: 'fixed' },
+                    { id: uid(), label: 'Poloha', kind: 'fixed' },
+                    { id: uid(), label: 'Vyhovuje', kind: 'ok_nok' },
+                  ],
+                },
+              ],
+            })
+          }
+        >
+          + Pridať tabuľku
+        </button>
+      </div>
+    </>
+  );
+}
+
 function blankTemplate(): Template {
   return {
     id: uid(),
@@ -217,6 +413,8 @@ export function TemplateEditor() {
   const changeType = (f: FieldDef, type: FieldType) =>
     patch(f.id, {
       type,
+      tableId: type === 'table_row' ? f.tableId || t.tables?.[0]?.id : undefined,
+      required: type === 'info' ? false : f.required,
       rule: type === 'number' ? f.rule || { kind: 'none' } : undefined,
       options: type === 'single_choice' || type === 'ndt' ? f.options : undefined,
       allowNA: type === 'ok_nok' ? (f.allowNA ?? true) : f.allowNA,
@@ -331,6 +529,20 @@ export function TemplateEditor() {
           </select>
         </label>
         <label>
+          Výberová kontrola počas skúšky [%]
+          <input
+            type="number"
+            min={0}
+            max={100}
+            step={1}
+            value={t.header.spotCheckPercent ?? ''}
+            placeholder="0 = bez výberovej kontroly"
+            onChange={(e) =>
+              setT({ ...t, header: { ...t.header, spotCheckPercent: e.target.value === '' ? undefined : Math.max(0, Math.min(100, Number(e.target.value))) } })
+            }
+          />
+        </label>
+        <label>
           Stav
           <select value={t.status} onChange={(e) => setT({ ...t, status: e.target.value as TemplateStatus })}>
             <option value="draft">Návrh</option>
@@ -384,6 +596,8 @@ export function TemplateEditor() {
         </section>
       ))}
 
+      <TablesEditor t={t} setT={setT} />
+
       <h2>Kontrolné body ({t.fields.length})</h2>
       {t.fields.map((f, i) => (
         <section className="editorCard" key={f.id}>
@@ -393,7 +607,7 @@ export function TemplateEditor() {
               <input value={f.section} onChange={(e) => patch(f.id, { section: e.target.value })} />
             </label>
             <label>
-              Názov bodu
+              {f.type === 'info' ? 'Nadpis (nepovinný)' : f.type === 'table_row' ? 'Názov riadku (nepovinný)' : 'Názov bodu'}
               <input value={f.label} onChange={(e) => patch(f.id, { label: e.target.value })} />
             </label>
             <label>
@@ -410,10 +624,45 @@ export function TemplateEditor() {
               Číslo bodu
               <input value={f.displayNumber || ''} onChange={(e) => patch(f.id, { displayNumber: e.target.value || undefined })} />
             </label>
-            <label className="wideField">
-              Pomocný text
-              <input value={f.help || ''} onChange={(e) => patch(f.id, { help: e.target.value || undefined })} />
-            </label>
+            {f.type === 'info' ? (
+              <label className="wide">
+                Text pokynov
+                <textarea rows={5} value={f.help || ''} onChange={(e) => patch(f.id, { help: e.target.value || undefined })} />
+                <small>Odrážku začnite „- “, tučné písmo zapíšte ako **text**, prázdny riadok oddelí odsek.</small>
+              </label>
+            ) : (
+              <label className="wideField">
+                Pomocný text
+                <input value={f.help || ''} onChange={(e) => patch(f.id, { help: e.target.value || undefined })} />
+              </label>
+            )}
+            {f.type === 'table_row' && (
+              <>
+                <label>
+                  Tabuľka
+                  <select value={f.tableId || ''} onChange={(e) => patch(f.id, { tableId: e.target.value || undefined })}>
+                    <option value="">Vyberte tabuľku</option>
+                    {(t.tables || []).map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {(t.tables || [])
+                  .find((x) => x.id === f.tableId)
+                  ?.columns.filter((c) => c.kind === 'fixed' || c.kind === 'image')
+                  .map((c) => (
+                    <label key={c.id}>
+                      {c.label}
+                      {c.kind === 'image' ? ' (text, ak nie je obrázok)' : ''}
+                      <input value={f.cells?.[c.id] || ''} onChange={(e) => patch(f.id, { cells: { ...f.cells, [c.id]: e.target.value } })} />
+                    </label>
+                  ))}
+              </>
+            )}
+            {f.type !== 'info' && (
+            <>
             <div className="checkRow">
               <label className="check">
                 <input type="checkbox" checked={!!f.required} onChange={(e) => patch(f.id, { required: e.target.checked })} />
@@ -477,6 +726,7 @@ export function TemplateEditor() {
                 </label>
               </>
             )}
+            {f.type !== 'table_row' && (
             <label>
               {f.type === 'ndt' ? 'Počet kusov' : 'Počet opakovaní'}
               <input
@@ -487,6 +737,7 @@ export function TemplateEditor() {
                 onChange={(e) => patch(f.id, { quantity: e.target.value === '' ? undefined : Math.floor(Number(e.target.value)) })}
               />
             </label>
+            )}
             {unit && (
               <label>
                 Rozsah
@@ -534,6 +785,8 @@ export function TemplateEditor() {
                   onChange={(e) => patch(f.id, { minPhotos: Math.max(1, Math.floor(Number(e.target.value) || 1)) })}
                 />
               </label>
+            )}
+            </>
             )}
           </div>
           {!!f.referenceImages?.length && (

@@ -26,7 +26,7 @@ export function TemplateList() {
       if (!file) return;
       setImportMessage('Načítavam súbor…');
       try {
-        const { template, warnings } = await importProtocolWorkbook(file);
+        const { template, warnings } = await importProtocolWorkbook(file, groups);
         const existing = ts.find((x) => x.code === template.code);
         if (existing && !window.confirm(`Protokol ${template.code} už existuje. Importovať ho ako nový návrh?`)) {
           setImportMessage('Import bol zrušený.');

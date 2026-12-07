@@ -1,8 +1,11 @@
 import { useNavigate, useParams } from 'react-router-dom';
+import { InfoBlock } from '../components/RichText';
 import { ErrorBox, Notice, NotFound } from '../components/ui';
+import { toBlocks } from '../lib/blocks';
 import { useAsync } from '../lib/hooks';
-import { displayValue, fieldsFor, ruleText } from '../lib/protocolLogic';
-import { protocolRepo, trainsetRepo } from '../repository';
+import { cellText, columnHeader, displayValue, fieldsFor, isInputColumn, ruleText } from '../lib/protocolLogic';
+import { groupRepo, protocolRepo, trainsetRepo } from '../repository';
+import type { Answer, FieldDef, ProtocolInstance, Signature, TableDef, Template } from '../types';
 
 const Uic = ({ value }: { value: string }) => (
   <div className="uicCells">
@@ -15,15 +18,117 @@ const Uic = ({ value }: { value: string }) => (
   </div>
 );
 
-const fmtDateTime = (iso?: string) => (iso ? new Date(iso).toLocaleString('sk-SK') : '');
+const fmtDate = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('sk-SK') : '');
+
+const noteText = (a?: Answer) => `${a?.note || ''}${a?.photos?.length ? `${a?.note ? ' • ' : ''}Foto: ${a.photos.length}` : ''}`;
+const resultText = (a?: Answer) => (a?.result === 'NA' ? 'N/A' : a?.result || '');
+
+function GenericTable({ fields, t, p, start }: { fields: FieldDef[]; t: Template; p: ProtocolInstance; start: number }) {
+  return (
+    <table className="results">
+      <thead>
+        <tr>
+          <th>Por.</th>
+          <th>Kontrolný bod</th>
+          <th>Predpis</th>
+          <th>Nameraná hodnota / zistenie</th>
+          <th>Výsledok</th>
+          <th>Poznámka</th>
+        </tr>
+      </thead>
+      <tbody>
+        {fields.map((f, i) => {
+          const a = p.answers[f.id];
+          const tk = t.header.approval === 'points' && f.inspectionPoint ? p.inspections?.[f.id] : undefined;
+          return (
+            <tr key={f.id} className={a?.result === 'NOK' ? 'nokRow' : ''}>
+              <td>{f.displayNumber || start + i + 1}</td>
+              <td>{f.label}</td>
+              <td>{ruleText(f).replace(/^Predpis: /, '')}</td>
+              <td>{f.type === 'ok_nok' ? '' : displayValue(f, a)}</td>
+              <td className="resultCell">
+                {resultText(a)}
+                {t.header.approval === 'points' && f.inspectionPoint && <small className="tkMark">{tk ? `TK ✓ ${tk.by}` : 'TK – nepotvrdené'}</small>}
+              </td>
+              <td>{noteText(a)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function PrintTable({ table, rows, p }: { table: TableDef | undefined; rows: FieldDef[]; p: ProtocolInstance }) {
+  if (!table) return null;
+  // Stĺpec OK/NOK je zároveň výsledkom riadku – samostatný stĺpec Výsledok sa pridá len ak taký stĺpec chýba.
+  const hasVerdictColumn = table.columns.some((c) => c.kind === 'ok_nok');
+  return (
+    <table className="results printCheckTable">
+      <thead>
+        <tr>
+          <th colSpan={table.columns.length + (hasVerdictColumn ? 1 : 2)} className="tableTitle">
+            {table.title}
+          </th>
+        </tr>
+        <tr>
+          {table.columns.map((c) => (
+            <th key={c.id}>{columnHeader(c)}</th>
+          ))}
+          {!hasVerdictColumn && <th>Výsledok</th>}
+          <th>Poznámka</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((f) => {
+          const a = p.answers[f.id];
+          return (
+            <tr key={f.id} className={a?.result === 'NOK' ? 'nokRow' : ''}>
+              {table.columns.map((c) => (
+                <td key={c.id} className={isInputColumn(c) ? 'resultCell' : ''}>
+                  {c.kind === 'fixed' && (f.cells?.[c.id] || '')}
+                  {c.kind === 'image' &&
+                    (f.referenceImages?.[0] ? <img className="pictogram" src={f.referenceImages[0].dataUrl} alt={c.label} /> : f.cells?.[c.id] || '')}
+                  {isInputColumn(c) && (a?.result === 'NA' ? 'N/A' : cellText(c, a?.cells?.[c.id]))}
+                </td>
+              ))}
+              {!hasVerdictColumn && <td className="resultCell">{resultText(a)}</td>}
+              <td>{noteText(a)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function SignCell({ sig, fallbackName, fallbackAt }: { sig?: Signature; fallbackName?: string; fallbackAt?: string }) {
+  const name = sig?.name || fallbackName || '';
+  return (
+    <td className="signCell">
+      <div>
+        <span>Meno:</span> {name}
+      </div>
+      <div>
+        <span>Os. č.:</span> {sig?.personalNumber || ''}
+      </div>
+      <div>
+        <span>Dňa:</span> {fmtDate(sig?.at || fallbackAt)}
+      </div>
+      <div className="signatureLine">
+        <span>Podpis:</span>
+      </div>
+    </td>
+  );
+}
 
 export function PrintView() {
   const { sid = '', pid = '' } = useParams();
   const n = useNavigate();
-  const data = useAsync(() => Promise.all([trainsetRepo.get(sid), protocolRepo.get(sid, pid)]), [sid, pid]);
+  const data = useAsync(() => Promise.all([trainsetRepo.get(sid), protocolRepo.get(sid, pid), groupRepo.list().catch(() => [])]), [sid, pid]);
   if (data.loading) return <Notice>Pripravujem náhľad…</Notice>;
   if (data.error) return <ErrorBox message={data.error} />;
-  const [s, p] = data.data || [];
+  const [s, p, groups = []] = data.data || [];
   if (!s || !p) return <NotFound what="Protokol" />;
   const t = p.templateSnapshot;
   if (!t) return <Notice>Šablóna protokolu neexistuje, náhľad nemožno zostaviť.</Notice>;
@@ -36,6 +141,19 @@ export function PrintView() {
   const withPhotos = fields.filter((f) => p.answers[f.id]?.photos?.length);
   const devices = p.measuringDevices.filter((m) => m.name.trim() || m.inventoryNumber.trim());
   const performers = [...new Set(Object.values(p.answers).map((a) => a.updatedBy).filter(Boolean))] as string[];
+  const approval = t.header.approval || 'none';
+  const spotPercent = t.header.spotCheckPercent || 0;
+  const groupName = groups.find((g) => g.id === t.groupId)?.name;
+  // Celkové vyhodnotenie: ak protokol obsahuje bod „Vyhodnotenie“ s výberom, použije sa ten; inak podľa NOK.
+  const verdictField = fields.find((f) => f.type === 'single_choice' && /vyhodnoten/i.test(f.label));
+  const anyNok = Object.values(p.answers).some((a) => a.result === 'NOK');
+  const verdictText = verdictField
+    ? ''
+    : p.status === 'closed'
+      ? anyNok
+        ? 'Nevyhovel (musí sa opakovať)'
+        : 'Vyhovel'
+      : '';
 
   return (
     <div className="printPage">
@@ -62,7 +180,7 @@ export function PrintView() {
             <td>Druh vozidla</td>
             <th>{vehicleType}</th>
             <td>Rad</td>
-            <th>{s.series}</th>
+            <th>{(p.vehicleId && vehicles[0]?.series) || s.series}</th>
           </tr>
           {vehicles.map((v) => (
             <tr key={v.id}>
@@ -112,75 +230,67 @@ export function PrintView() {
         </table>
       )}
 
-      <table className="results">
+      {(() => {
+        // Po sebe idúce bežné body jednej sekcie sa tlačia v jednej tabuľke.
+        type Group = { kind: 'fields'; section: string; fields: FieldDef[] } | Exclude<ReturnType<typeof toBlocks>[number], { kind: 'field' }>;
+        const groupsOut: Group[] = [];
+        for (const block of toBlocks(fields)) {
+          const last = groupsOut[groupsOut.length - 1];
+          if (block.kind === 'field') {
+            if (last?.kind === 'fields' && last.section === block.field.section) last.fields.push(block.field);
+            else groupsOut.push({ kind: 'fields', section: block.field.section, fields: [block.field] });
+          } else groupsOut.push(block);
+        }
+        let counter = 0;
+        let lastSection = '';
+        return groupsOut.map((g, i) => {
+          const section = g.kind === 'fields' ? g.section : g.kind === 'table' ? g.rows[0].section : g.field.section;
+          const heading = section !== lastSection ? <h3 className="printSectionTitle">{section}</h3> : null;
+          lastSection = section;
+          let body;
+          if (g.kind === 'info') body = <InfoBlock title={g.field.label} text={g.field.help} />;
+          else if (g.kind === 'table') body = <PrintTable table={g.table} rows={g.rows} p={p} />;
+          else {
+            body = <GenericTable fields={g.fields} t={t} p={p} start={counter} />;
+            counter += g.fields.length;
+          }
+          return (
+            <div key={i} className="printBlock">
+              {heading}
+              {body}
+            </div>
+          );
+        });
+      })()}
+
+      {verdictText && (
+        <div className="verdictBox">
+          <b>Vyhodnotenie skúšky:</b> {verdictText}
+        </div>
+      )}
+
+      <table className="results signatures">
         <thead>
           <tr>
-            <th>Por.</th>
-            <th>Kontrolný bod</th>
-            <th>Predpis</th>
-            <th>Nameraná hodnota / zistenie</th>
-            <th>Výsledok</th>
-            <th>Poznámka</th>
+            <th>Skúšku vykonal a vyhodnotil{groupName ? ` (${groupName})` : ''}</th>
+            {spotPercent > 0 && <th>Skúšku kontroloval (výberová kontrola {spotPercent} %)</th>}
+            {approval !== 'none' && <th>Doklad kontroloval (TK)</th>}
           </tr>
         </thead>
         <tbody>
-          {fields.map((f, i) => {
-            const a = p.answers[f.id];
-            const value = f.type === 'ok_nok' ? '' : displayValue(f, a);
-            const result = a?.result === 'NA' ? 'N/A' : a?.result || '';
-            const tk = t.header.approval === 'points' && f.inspectionPoint ? p.inspections?.[f.id] : undefined;
-            return (
-              <tr key={f.id} className={a?.result === 'NOK' ? 'nokRow' : ''}>
-                <td>{f.displayNumber || i + 1}</td>
-                <td>
-                  {f.label}
-                  {f.section && <small className="printSection"> ({f.section})</small>}
-                </td>
-                <td>{ruleText(f).replace(/^Predpis: /, '')}</td>
-                <td>{value}</td>
-                <td className="resultCell">
-                  {result}
-                  {t.header.approval === 'points' && f.inspectionPoint && (
-                    <small className="tkMark">{tk ? `TK ✓ ${tk.by}` : 'TK – nepotvrdené'}</small>
-                  )}
-                </td>
-                <td>
-                  {a?.note || ''}
-                  {a?.photos?.length ? `${a?.note ? ' • ' : ''}Foto: ${a.photos.length}` : ''}
-                </td>
-              </tr>
-            );
-          })}
+          <tr>
+            <SignCell sig={p.signatures?.performed} fallbackName={p.submittedBy || (approval === 'none' ? p.closedBy : undefined)} fallbackAt={p.submittedAt || p.closedAt} />
+            {spotPercent > 0 &&
+              (p.spotCheckRequired ? (
+                <SignCell sig={p.signatures?.spotCheck} />
+              ) : (
+                <td className="signCell muted">Protokol nebol vybraný na výberovú kontrolu.</td>
+              ))}
+            {approval !== 'none' && <SignCell sig={p.signatures?.approved} fallbackName={p.approvedBy} fallbackAt={p.approvedAt} />}
+          </tr>
         </tbody>
       </table>
-
-      <table className="headerTable signatures">
-        <tbody>
-          <tr>
-            <td>Vyplnil(i)</td>
-            <th>{performers.join(', ')}</th>
-            <td>{t.header.approval && t.header.approval !== 'none' ? 'Odovzdal' : 'Uzatvoril'}</td>
-            <th>{t.header.approval && t.header.approval !== 'none' ? p.submittedBy || '' : p.closedBy || ''}</th>
-          </tr>
-          <tr>
-            <td>Dátum uzatvorenia</td>
-            <th>{fmtDateTime(p.closedAt)}</th>
-            <td>Podpis</td>
-            <th className="signatureBox" />
-          </tr>
-          {t.header.approval && t.header.approval !== 'none' && (
-            <tr>
-              <td>Skontroloval TK</td>
-              <th>
-                {p.approvedBy || ''}
-                {p.approvedAt ? `, ${fmtDateTime(p.approvedAt)}` : ''}
-              </th>
-              <td>Podpis TK</td>
-              <th className="signatureBox" />
-            </tr>
-          )}
-        </tbody>
-      </table>
+      {performers.length > 0 && <p className="printNote">Údaje zapísali: {performers.join(', ')}</p>}
 
       {withPhotos.length > 0 && (
         <section className="photoAppendix">

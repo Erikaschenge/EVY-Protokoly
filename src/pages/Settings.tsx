@@ -130,8 +130,9 @@ export function SettingsPage() {
         <p>
           <b>{user.name}</b> • {ROLE_LABEL[user.role]}
         </p>
+        <p>Osobné číslo: {user.personalNumber || '—'}</p>
         <p>Pracovné skupiny: {myGroups.length ? myGroups.join(', ') : 'žiadne (vidíte všetky)'}</p>
-        <small>Meno, rolu a skupiny mení administrátor.</small>
+        <small>Meno, osobné číslo, rolu a skupiny mení administrátor.</small>
       </section>
       <section className="editorCard settingsCard">
         <h2>{hasPin ? 'Zmena PIN-u' : 'Nastavenie PIN-u'}</h2>

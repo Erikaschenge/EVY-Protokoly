@@ -82,6 +82,7 @@ function UserRow({
   const [pin, setPin] = useState('');
   const dirty =
     draft.name !== user.name ||
+    (draft.personalNumber || '') !== (user.personalNumber || '') ||
     draft.role !== user.role ||
     draft.active !== user.active ||
     pin !== '' ||
@@ -91,6 +92,10 @@ function UserRow({
       <label>
         Meno
         <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+      </label>
+      <label>
+        Osobné číslo
+        <input value={draft.personalNumber || ''} onChange={(e) => setDraft({ ...draft, personalNumber: e.target.value.trim() || undefined })} />
       </label>
       <label>
         Rola
@@ -259,6 +264,7 @@ function UsersContent() {
   const [newGroups, setNewGroups] = useState<string[]>([]);
   const action = useAction();
   const [name, setName] = useState('');
+  const [personalNumber, setPersonalNumber] = useState('');
   const [role, setRole] = useState<Role>('worker');
   const [pin, setPin] = useState('');
   const list = users.data || [];
@@ -320,10 +326,20 @@ function UsersContent() {
       if (pin && !/^\d{4,8}$/.test(pin)) throw new Error('PIN musí mať 4 až 8 číslic.');
       const stamp = now();
       const id = uid();
-      const user: AppUser = { id, name: name.trim(), role, active: true, groupIds: newGroups, createdAt: stamp, updatedAt: stamp };
+      const user: AppUser = {
+        id,
+        name: name.trim(),
+        personalNumber: personalNumber.trim() || undefined,
+        role,
+        active: true,
+        groupIds: newGroups,
+        createdAt: stamp,
+        updatedAt: stamp,
+      };
       if (pin) user.pinHash = await hashPin(id, pin);
       await userRepo.save(user);
       setName('');
+      setPersonalNumber('');
       setPin('');
       setNewGroups([]);
       users.reload();
@@ -343,7 +359,11 @@ function UsersContent() {
     document.getElementById('addUser')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     window.setTimeout(() => document.getElementById('addUserName')?.focus(), 300);
   };
-  const visible = list.filter((u) => (showInactive || u.active) && u.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const visible = list.filter(
+    (u) =>
+      (showInactive || u.active) &&
+      (u.name.toLowerCase().includes(query.trim().toLowerCase()) || (!!query.trim() && (u.personalNumber || '').includes(query.trim()))),
+  );
   const filtering = query.trim() !== '';
   const sections = buildSections(visible, groups, view);
   const row = (u: AppUser, sectionKey: string) => (
@@ -391,6 +411,10 @@ function UsersContent() {
           <label>
             Meno a priezvisko
             <input id="addUserName" value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label>
+            Osobné číslo
+            <input value={personalNumber} onChange={(e) => setPersonalNumber(e.target.value)} />
           </label>
           <label>
             Rola
