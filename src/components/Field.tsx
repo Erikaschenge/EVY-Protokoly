@@ -21,7 +21,7 @@ export type InspectionProps = {
   onToggle: (confirmed: boolean) => void;
 };
 
-function Seg<T extends string | number>({
+export function Seg<T extends string | number>({
   options,
   value,
   onPick,
