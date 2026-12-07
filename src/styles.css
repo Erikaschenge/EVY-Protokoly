@@ -303,3 +303,17 @@ p.notice.previewNote{padding:10px 14px;cursor:pointer}
 .rowImage{display:inline-flex;align-items:center;gap:4px}
 .rowImage img{height:30px}
 .editorActions select.moveTo{width:auto;max-width:230px;padding:7px 10px}
+
+/* ---- kontrola TK: zoznam bodov na potvrdenie a nezhôd ---- */
+.reviewBanner{flex-wrap:wrap}
+.reviewList{flex:1 1 100%;display:grid;gap:6px;background:#fff;border-radius:8px;padding:10px 12px;font-weight:400;color:#1d2b36}
+.reviewList small{color:#4c6070}
+.reviewLinks{display:flex;flex-wrap:wrap;gap:6px}
+.linkChip{display:inline-grid;text-align:left;gap:1px;border-radius:8px;padding:6px 10px;font-weight:700;font-size:13px}
+.linkChip small{font-weight:400;font-size:11px;color:inherit;opacity:.8}
+.linkChip.tk{background:#fff1bf;color:#5c4500;border:1px solid #ecd27a}
+.linkChip.nok{background:#ffe1df;color:#921d17;border:1px solid #f0b5b0}
+.tkCount{background:#fff1bf;color:#5c4500;border-radius:6px;padding:0 4px;font-weight:700}
+.fieldAnchor{scroll-margin-top:90px}
+.flash>.field,tr.flash>td{animation:flash 1.6s ease-out}
+@keyframes flash{0%,40%{box-shadow:0 0 0 4px #f0a500;background:#fff8dd}100%{box-shadow:none}}
