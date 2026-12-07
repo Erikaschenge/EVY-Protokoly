@@ -12,7 +12,11 @@ export type FieldType =
   | 'time'
   | 'datetime'
   | 'binary'
-  | 'ndt';
+  | 'ndt'
+  /** Informačný blok – pokyny a upozornenia bez vstupu */
+  | 'info'
+  /** Riadok tabuľky – stĺpce definuje Template.tables */
+  | 'table_row';
 export type PhotoMode = 'optional' | 'always' | 'on_fail';
 export type FieldScope = 'inspection' | 'all_vehicles' | 'selected_vehicles';
 export type RuleKind = 'none' | 'range' | 'min' | 'max' | 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'tolerance' | 'manual';
@@ -37,7 +41,21 @@ export type HeaderDefinition = {
   subtitle?: string;
   /** Schválenie kontrolórom TK: bez schválenia, celý protokol, alebo len vybrané kontrolné body */
   approval?: ApprovalMode;
+  /** Výberová kontrola počas práce: percento protokolov (napr. 5), pri ktorých treba privolať majstra/kontrolóra */
+  spotCheckPercent?: number;
 };
+export type TableColumnKind = 'fixed' | 'image' | 'number' | 'ok_nok' | 'binary' | 'text';
+export type TableColumn = {
+  id: string;
+  label: string;
+  kind: TableColumnKind;
+  unit?: string;
+  rule?: EvalRule;
+  zeroMeaning?: string;
+  oneMeaning?: string;
+  expectedBinary?: 0 | 1;
+};
+export type TableDef = { id: string; title: string; columns: TableColumn[] };
 export type ApprovalMode = 'none' | 'protocol' | 'points';
 export type FieldDef = {
   id: string;
@@ -72,6 +90,12 @@ export type FieldDef = {
   vehicleSlotIds?: string[];
   /** Kontrolný bod TK – vykonanie musí potvrdiť kontrolór (pri schválení „len vybrané body“) */
   inspectionPoint?: boolean;
+  /** Riadok tabuľky: ID tabuľky v Template.tables */
+  tableId?: string;
+  /** Riadok tabuľky: hodnoty pevných stĺpcov podľa ID stĺpca */
+  cells?: Record<string, string>;
+  /** Doplnené pri rozbalení bodov (fieldsFor) – definícia tabuľky riadku; neukladá sa */
+  table?: TableDef;
 };
 export type Template = {
   id: string;
@@ -84,6 +108,8 @@ export type Template = {
   header: HeaderDefinition;
   fields: FieldDef[];
   sectionImages?: Record<string, ReferenceImage[]>;
+  /** Tabuľky šablóny (stĺpce pre body typu „Riadok tabuľky“) */
+  tables?: TableDef[];
   /** Pracovná skupina, ktorej protokol patrí */
   groupId?: string;
   updatedAt: string;
@@ -106,6 +132,8 @@ export type Answer = {
   vehicleId?: string;
   value?: string | number | boolean;
   items?: NdtItem[];
+  /** Riadok tabuľky: zadané hodnoty podľa ID stĺpca */
+  cells?: Record<string, string | number>;
   result?: ResultValue;
   note?: string;
   photos?: string[];
@@ -114,7 +142,7 @@ export type Answer = {
 };
 export type ProtocolHistoryEntry = {
   id: string;
-  action: 'created' | 'closed' | 'reopened' | 'submitted' | 'approved' | 'returned';
+  action: 'created' | 'closed' | 'reopened' | 'submitted' | 'approved' | 'returned' | 'spot_checked';
   note?: string;
   createdAt: string;
   user?: string;
@@ -148,8 +176,13 @@ export type ProtocolInstance = {
   returnNote?: string;
   /** Potvrdenia kontrolných bodov TK podľa ID poľa */
   inspections?: Record<string, InspectionConfirm>;
+  /** Protokol bol náhodne vybraný na výberovú kontrolu počas práce */
+  spotCheckRequired?: boolean;
+  /** Podpisy: skúšku vykonal a vyhodnotil / skúšku kontroloval / doklad kontroloval */
+  signatures?: { performed?: Signature; spotCheck?: Signature; approved?: Signature };
 };
 export type InspectionConfirm = { by: string; at: string };
+export type Signature = { name: string; personalNumber?: string; at: string };
 /** Ľahký prehľad protokolu uložený priamo v dokumente súpravy pre zoznamy a priebeh. */
 export type ProtocolSummary = {
   id: string;
@@ -166,6 +199,8 @@ export type ProtocolSummary = {
   approval?: ApprovalMode;
   /** Protokol bol vrátený kontrolórom a čaká na doplnenie */
   returned?: boolean;
+  /** Čaká na výberovú kontrolu majstrom/kontrolórom */
+  spotCheckPending?: boolean;
   updatedAt: string;
 };
 export type Trainset = {
@@ -250,6 +285,8 @@ export type AppUser = {
   pinHash?: string;
   /** Používateľovi už bola ponúknutá možnosť nastaviť si PIN (pri prvom prihlásení) */
   pinPrompted?: boolean;
+  /** Osobné číslo (tlač „Os. č.“) */
+  personalNumber?: string;
   /** Pracovné skupiny používateľa; bez skupiny vidí všetko */
   groupIds?: string[];
   createdAt: string;

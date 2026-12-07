@@ -21,7 +21,7 @@ import { deleteObject, listAll, ref, uploadBytes, getDownloadURL } from 'firebas
 import { db, ensureFirebaseReady, fileStorage } from './firebase';
 import { errorCode } from './lib/errors';
 import { now, uid } from './lib/ids';
-import { summarize } from './lib/protocolLogic';
+import { rollSpotCheck, summarize } from './lib/protocolLogic';
 import { write } from './lib/saveTracker';
 import { queuePhotos, removeQueuedFor } from './services/uploadQueue';
 import { seedTemplates } from './templates';
@@ -35,6 +35,7 @@ import type {
   ProtocolHistoryEntry,
   ProtocolInstance,
   ProtocolPackage,
+  Signature,
   Template,
   Trainset,
   TrainsetMeta,
@@ -220,10 +221,16 @@ export function newProtocol(trainsetId: string, template: Template, vehicleId: s
     measuringDevices: [],
     answers: {},
     history: [{ id: uid(), action: 'created', createdAt: stamp, user }],
+    // Náhodný výber na výberovú kontrolu sa urobí pri vytvorení, aby pracovník vedel privolať majstra/kontrolóra.
+    spotCheckRequired: rollSpotCheck(template) || undefined,
     createdAt: stamp,
     updatedAt: stamp,
   };
 }
+
+/** Kto podpisuje: meno a osobné číslo prihláseného používateľa. */
+export type Signer = { name: string; personalNumber?: string };
+const signature = (u: Signer, at: string): Signature => stripUndefined({ name: u.name, personalNumber: u.personalNumber || undefined, at });
 
 /** Zostaví argumenty pre update(): striedavo FieldPath a hodnota. undefined = zmazanie poľa. */
 function fieldArgs(entries: [FieldPath | string, unknown][]): [FieldPath | string, unknown, ...unknown[]] {
@@ -310,21 +317,14 @@ export const protocolRepo = {
     batch.update(trainsetRef(d, p.trainsetId), new FieldPath('protocolIndex', p.id), stripUndefined(summarize(next)), 'updatedAt', stamp);
     await write(batch.commit());
   },
-  async close(p: ProtocolInstance, user: string) {
-    const d = await ready();
+  async close(p: ProtocolInstance, user: Signer) {
     const stamp = now();
-    const entry: ProtocolHistoryEntry = { id: uid(), action: 'closed', createdAt: stamp, user };
-    const next: ProtocolInstance = { ...p, status: 'closed', closedAt: stamp, closedBy: user, updatedAt: stamp };
-    const batch = writeBatch(d);
-    batch.update(protocolRef(d, p.trainsetId, p.id), {
-      status: 'closed',
-      closedAt: stamp,
-      closedBy: user,
-      updatedAt: stamp,
-      history: arrayUnion(entry),
-    });
-    batch.update(trainsetRef(d, p.trainsetId), new FieldPath('protocolIndex', p.id), stripUndefined(summarize(next)), 'updatedAt', stamp);
-    await write(batch.commit());
+    await this.transition(
+      p,
+      { status: 'closed', closedAt: stamp, closedBy: user.name, signatures: { performed: signature(user, stamp) } },
+      'closed',
+      user.name,
+    );
   },
   async reopen(p: ProtocolInstance, user: string, reason: string) {
     const d = await ready();
@@ -347,6 +347,7 @@ export const protocolRepo = {
       closedBy: deleteField(),
       approvedAt: deleteField(),
       approvedBy: deleteField(),
+      'signatures.approved': deleteField(),
       returnNote: deleteField(),
       updatedAt: stamp,
       history: arrayUnion(entry),
@@ -355,13 +356,29 @@ export const protocolRepo = {
     await write(batch.commit());
   },
   /** Pracovník odovzdá vyplnený protokol kontrolórovi TK. */
-  async submit(p: ProtocolInstance, user: string) {
-    await this.transition(p, { status: 'review', submittedAt: now(), submittedBy: user, returnNote: undefined }, 'submitted', user);
-  },
-  /** Kontrolór schváli protokol – tým sa uzatvorí. */
-  async approve(p: ProtocolInstance, user: string) {
+  async submit(p: ProtocolInstance, user: Signer) {
     const stamp = now();
-    await this.transition(p, { status: 'closed', approvedAt: stamp, approvedBy: user, closedAt: stamp, closedBy: user }, 'approved', user);
+    await this.transition(
+      p,
+      { status: 'review', submittedAt: stamp, submittedBy: user.name, returnNote: undefined, signatures: { performed: signature(user, stamp) } },
+      'submitted',
+      user.name,
+    );
+  },
+  /** Kontrolór schváli protokol – tým sa uzatvorí („Doklad kontroloval“). */
+  async approve(p: ProtocolInstance, user: Signer) {
+    const stamp = now();
+    await this.transition(
+      p,
+      { status: 'closed', approvedAt: stamp, approvedBy: user.name, closedAt: stamp, closedBy: user.name, signatures: { approved: signature(user, stamp) } },
+      'approved',
+      user.name,
+    );
+  },
+  /** Výberová kontrola počas práce („Skúšku kontroloval“) – majster alebo kontrolór. */
+  async spotCheck(p: ProtocolInstance, user: Signer, note?: string) {
+    const stamp = now();
+    await this.transition(p, { signatures: { spotCheck: signature(user, stamp) } }, 'spot_checked', user.name, note);
   },
   /** Kontrolór vráti protokol na doplnenie s poznámkou. */
   async returnToWorker(p: ProtocolInstance, user: string, note: string) {
@@ -391,8 +408,11 @@ export const protocolRepo = {
     const d = await ready();
     const stamp = now();
     const entry = stripUndefined<ProtocolHistoryEntry>({ id: uid(), action, note, createdAt: stamp, user });
-    const next: ProtocolInstance = { ...p, ...patch, updatedAt: stamp };
-    const entries: [FieldPath | string, unknown][] = Object.entries(patch).map(([k, v]) => [k, v]);
+    // Podpisy sa zlučujú s existujúcimi (výberová kontrola sa pri odovzdaní neprepíše).
+    const { signatures, ...rest } = patch;
+    const next: ProtocolInstance = { ...p, ...rest, signatures: { ...p.signatures, ...signatures }, updatedAt: stamp };
+    const entries: [FieldPath | string, unknown][] = Object.entries(rest).map(([k, v]) => [k, v]);
+    for (const [k, v] of Object.entries(signatures || {})) entries.push([new FieldPath('signatures', k), v]);
     entries.push(['updatedAt', stamp], ['history', arrayUnion(entry)]);
     const batch = writeBatch(d);
     batch.update(protocolRef(d, p.trainsetId, p.id), ...fieldArgs(entries));
