@@ -154,3 +154,17 @@ a.workerBadge{text-decoration:none}
 .settingsCard{max-width:560px}
 .settingsForm{display:grid;gap:10px}
 .settingsForm label{display:grid;gap:4px;font-weight:700}
+
+/* ---- členenie používateľov ---- */
+.userToolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+.userToolbar .protocolTabs{margin:0}
+.userToolbar input{min-width:220px}
+.userSection{background:#f7fafc;border:1px solid #dbe4ea;border-radius:10px;padding:6px 12px;margin-bottom:10px}
+.userSection.sub{background:#fff;margin:8px 0}
+.userSectionHead{display:flex;justify-content:space-between;align-items:center;gap:10px;cursor:pointer;list-style:none;padding:4px 0}
+.userSectionHead::-webkit-details-marker{display:none}
+.userSectionHead::before{content:"▸";color:#667785;margin-right:4px}
+details[open]>.userSectionHead::before{content:"▾"}
+.userSectionHead h3,.userSectionHead h4{margin:0;flex:1}
+.userSectionHead .count{color:#667785;font-weight:400}
+.emptySection{display:block;color:#667785;padding:4px 0 8px}
