@@ -6,7 +6,8 @@ import { useAction, useAsync } from '../lib/hooks';
 import { now, uid } from '../lib/ids';
 import { PERMISSION_LABEL, ROLE_LABEL, ROLE_PERMISSIONS, ROLES, type Permission } from '../lib/permissions';
 import { hashPin, requirePermission, signIn, useSession } from '../lib/session';
-import { groupRepo, userRepo } from '../repository';
+import { isFindingDone } from '../lib/labels';
+import { findingRepo, groupRepo, userRepo } from '../repository';
 import type { AppUser, Role, WorkGroup } from '../types';
 
 function PermissionMatrix() {
@@ -65,12 +66,16 @@ function GroupChecks({ groups, value, onChange }: { groups: WorkGroup[]; value: 
 function UserRow({
   user,
   onSave,
+  onRemove,
   canDeactivate,
+  canRemove,
   groups,
 }: {
   user: AppUser;
   onSave: (u: AppUser, pin?: string | null) => Promise<void>;
+  onRemove: (u: AppUser) => Promise<void>;
   canDeactivate: boolean;
+  canRemove: boolean;
   groups: WorkGroup[];
 }) {
   const [draft, setDraft] = useState(user);
@@ -107,6 +112,11 @@ function UserRow({
       </label>
       <GroupChecks groups={groups} value={draft.groupIds || []} onChange={(groupIds) => setDraft({ ...draft, groupIds })} />
       <div className="userActions">
+        {canRemove && (
+          <button type="button" className="danger small" onClick={() => void onRemove(user)}>
+            Odstrániť
+          </button>
+        )}
         {user.pinHash && (
           <button type="button" className="secondary small" onClick={() => void onSave(draft, null)}>
             Zrušiť PIN
@@ -220,6 +230,28 @@ function UsersContent() {
       users.reload();
     });
 
+  const remove = (u: AppUser) =>
+    action.run(async () => {
+      requirePermission('users.manage');
+      if (me && me.id === u.id) throw new Error('Nemôžete odstrániť sám seba.');
+      if (u.role === 'admin' && u.active && activeAdmins.length <= 1) throw new Error('Musí zostať aspoň jeden aktívny administrátor.');
+      const assigned = (await findingRepo.list()).filter((f) => f.assignedTo === u.id && !isFindingDone(f.status));
+      const note = assigned.length
+        ? `\n\nPoužívateľ má pridelených ${assigned.length} otvorených chýb (${assigned
+            .slice(0, 5)
+            .map((f) => f.number)
+            .join(', ')}${assigned.length > 5 ? ', …' : ''}). Pridelenie zostane na jeho meno – majster ich bude musieť prideliť inému pracovníkovi.`
+        : '';
+      if (
+        !window.confirm(
+          `Natrvalo odstrániť používateľa ${u.name}?\n\nJeho meno zostane v histórii protokolov a chýb. Ak chcete len zabrániť prihláseniu, stačí ho deaktivovať.${note}`,
+        )
+      )
+        return;
+      await userRepo.remove(u.id);
+      users.reload();
+    });
+
   const add = () =>
     action.run(async () => {
       requirePermission('users.manage');
@@ -282,7 +314,9 @@ function UsersContent() {
           user={u}
           groups={groups}
           onSave={save}
+          onRemove={remove}
           canDeactivate={!(u.role === 'admin' && activeAdmins.length <= 1)}
+          canRemove={u.id !== me?.id && !(u.role === 'admin' && u.active && activeAdmins.length <= 1)}
         />
       ))}
       <PermissionMatrix />

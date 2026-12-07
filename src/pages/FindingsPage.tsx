@@ -459,6 +459,9 @@ export function FindingDetailPage() {
             </>
           )}
           Pridelené: <b>{item.assignedToName || 'nikomu'}</b>
+          {item.assignedTo && users.data && !users.data.some((u) => u.id === item.assignedTo) && (
+            <span className="warn"> (používateľ bol odstránený – pridelte inému)</span>
+          )}
         </div>
       </div>
 
