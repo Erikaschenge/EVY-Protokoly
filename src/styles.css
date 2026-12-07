@@ -265,3 +265,5 @@ p.notice.previewNote{padding:10px 14px;cursor:pointer}
 .previewBody .printPage{margin:0 auto;box-shadow:0 2px 12px #0002}
 .previewToolbar{justify-content:flex-start;margin-top:0}
 @media print{.previewOverlay{display:none}}
+/* tlač: tabuľky a bloky nedeliť cez stranu (dlhšie než strana sa rozdelia automaticky), pokyny držať s nasledujúcou tabuľkou */
+@media print{.printBlock{break-inside:avoid}.printBlock:has(.infoBlock){break-after:avoid}.results thead{display:table-header-group}}
