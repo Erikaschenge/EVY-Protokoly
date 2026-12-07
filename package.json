@@ -1,7 +1,7 @@
 {
   "name": "evy-protokoly",
   "private": true,
-  "version": "0.8.0-alpha.1",
+  "version": "0.8.0-alpha.3",
   "type": "module",
   "engines": {
     "node": ">=20"

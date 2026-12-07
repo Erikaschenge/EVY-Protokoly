@@ -1,6 +1,14 @@
 # CHANGELOG
 
 ## v0.8.0-alpha.1
+### Účet a PIN
+- Pri prvom prihlásení používateľa bez PIN-u aplikácia ponúkne jeho nastavenie (dá sa preskočiť, ponúkne sa len raz).
+- Nová stránka Nastavenia (kliknutím na svoje meno v hlavičke): nastavenie, zmena a zrušenie vlastného PIN-u.
+
+### Oprávnenia
+- Administrátor môže používateľa natrvalo odstrániť (nie seba ani posledného administrátora); meno zostáva v histórii.
+- Zakladanie, úprava a mazanie zákaziek a súprav patrí projektovému manažérovi a administrátorovi (pracovník TPV ich už nespravuje).
+
 ### Kontrolór TK
 - Nová rola Kontrolór TK: nahlasuje chyby, potvrdzuje ich odstránenie alebo ich vracia na opravu, schvaľuje protokoly.
 - Majster už chyby nepotvrdzuje – ostáva mu prideľovanie a úprava údajov.
