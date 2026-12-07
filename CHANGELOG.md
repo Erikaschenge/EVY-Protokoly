@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## v0.9.0-alpha.2
+- Editor šablóny: tlačidlo **Náhľad protokolu** – vyskúšanie vypĺňania (nič sa neukladá) a náhľad tlače
+  z aktuálneho, aj neuloženého stavu šablóny.
+
 ## v0.9.0-alpha.1
 ### Nové prvky protokolov
 - **Informačný blok** – pokyny a upozornenia (odrážky, tučné písmo) v protokole aj v tlači.
