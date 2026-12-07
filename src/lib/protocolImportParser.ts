@@ -1,4 +1,4 @@
-import type { EvalRule, FieldDef, FieldScope, FieldType, MeasuringMode, PhotoMode, Template } from '../types';
+import type { ApprovalMode, EvalRule, FieldDef, FieldScope, FieldType, MeasuringMode, PhotoMode, TableColumnKind, TableDef, Template, WorkGroup } from '../types';
 import { uid } from './ids';
 import { validateTemplate } from './protocolLogic';
 import { defaultUnitSlots, singleVehicleSlot, UNIT_ROLES } from './templateDefaults';
@@ -34,6 +34,24 @@ const TYPES: Record<string, FieldType> = {
   defektoskopia: 'ndt',
   'vyrobne cislo': 'text',
   'bez vstupu': 'text',
+  'informacny blok': 'info',
+  pokyny: 'info',
+  'riadok tabulky': 'table_row',
+};
+const COLUMN_KINDS: Record<string, TableColumnKind> = {
+  'pevny text': 'fixed',
+  obrazok: 'image',
+  piktogram: 'image',
+  cislo: 'number',
+  'ok/nok': 'ok_nok',
+  'stav 0/1': 'binary',
+  text: 'text',
+};
+const APPROVAL: Record<string, ApprovalMode> = {
+  'bez schvalenia': 'none',
+  'cely protokol': 'protocol',
+  'kontrolne body': 'points',
+  'kontrolne body tk': 'points',
 };
 const RULES: Record<string, EvalRule['kind']> = {
   'bez pravidla': 'none',
@@ -124,8 +142,66 @@ function findSheet(sheets: Record<string, SheetRow[]>, name: string): SheetRow[]
   return key ? sheets[key] : undefined;
 }
 
-function readField(r: RowReader, index: number, unit: boolean): FieldDef {
-  const type = r.pick(TYPES, 'text', 'Typ poľa');
+function readTables(rows: SheetRow[] | undefined, errors: string[]): TableDef[] {
+  const tables: TableDef[] = [];
+  (rows || []).forEach((row, i) => {
+    const r = new RowReader(row, i + 2, errors);
+    const title = r.str('Tabuľka');
+    const label = r.str('Stĺpec');
+    if (!title && !label) return;
+    if (!title || !label) return r.error('v hárku „Tabuľky“ vyplňte Tabuľku aj Stĺpec.');
+    let table = tables.find((x) => norm(x.title) === norm(title));
+    if (!table) {
+      table = { id: uid(), title, columns: [] };
+      tables.push(table);
+    }
+    const kind = r.pick(COLUMN_KINDS, 'fixed', 'Druh stĺpca');
+    const expected = r.num('Očakávaný stav 0/1');
+    table.columns.push({
+      id: uid(),
+      label,
+      kind,
+      unit: r.str('Jednotka') || undefined,
+      rule:
+        kind === 'number'
+          ? {
+              kind: r.pick(RULES, 'none', 'Pravidlo vyhodnotenia'),
+              min: r.num('Minimum'),
+              max: r.num('Maximum'),
+              target: r.num('Cieľová hodnota'),
+              minus: r.num('Mínusová tolerancia'),
+              plus: r.num('Plusová tolerancia'),
+            }
+          : undefined,
+      oneMeaning: r.str('Význam stavu 1') || undefined,
+      zeroMeaning: r.str('Význam stavu 0') || undefined,
+      expectedBinary: expected === 0 || expected === 1 ? expected : undefined,
+    });
+  });
+  return tables;
+}
+
+function readField(r: RowReader, index: number, unit: boolean, tables: TableDef[]): FieldDef {
+  const rowType = r.pick(ROW_TYPES, 'check', 'Typ riadka');
+  const type: FieldType = r.raw('Typ poľa') === undefined && rowType === 'info' ? 'info' : r.pick(TYPES, 'text', 'Typ poľa');
+  let tableId: string | undefined;
+  let cells: Record<string, string> | undefined;
+  if (type === 'table_row') {
+    const name = r.str('Tabuľka');
+    const table = tables.find((x) => norm(x.title) === norm(name));
+    if (!table) r.error(name ? `tabuľka „${name}“ nie je definovaná v hárku „Tabuľky“.` : 'pri riadku tabuľky vyplňte stĺpec „Tabuľka“.');
+    else {
+      tableId = table.id;
+      const values = r
+        .str('Pevné hodnoty')
+        .split('|')
+        .map((x) => x.trim());
+      const fixed = table.columns.filter((c) => c.kind === 'fixed' || c.kind === 'image');
+      if (values.filter(Boolean).length > fixed.length)
+        r.error(`„Pevné hodnoty“ majú viac položiek (${values.length}) ako tabuľka pevných stĺpcov (${fixed.length}).`);
+      cells = Object.fromEntries(fixed.map((c, i) => [c.id, values[i] || '']));
+    }
+  }
   const ruleKind = type === 'number' ? r.pick(RULES, 'none', 'Pravidlo vyhodnotenia') : 'none';
   const options = r.str('Možnosti');
   const targets = r
@@ -139,13 +215,16 @@ function readField(r: RowReader, index: number, unit: boolean): FieldDef {
   const expectedBinary = r.num('Očakávaný stav 0/1');
   return {
     id: r.str('ID bodu') || uid(),
-    rowType: r.pick(ROW_TYPES, 'check', 'Typ riadka'),
+    rowType,
     section: r.str('Sekcia') || 'Kontrola',
     displayNumber: r.str('Číslo bodu') || undefined,
-    label: r.str('Kontrolný bod', 'Názov bodu') || `Bod ${index + 1}`,
+    label: r.str('Kontrolný bod', 'Názov bodu') || (type === 'info' || type === 'table_row' ? '' : `Bod ${index + 1}`),
     help: r.str('Pomocný text') || undefined,
     type,
-    required: r.yes('Povinné'),
+    tableId,
+    cells,
+    inspectionPoint: r.yes('Kontrolný bod TK') || undefined,
+    required: type === 'info' ? false : r.yes('Povinné'),
     allowNA: r.yes('Povoliť N/A'),
     unit: r.str('Jednotka') || undefined,
     options: options ? options.split('|').map((x) => x.trim()).filter(Boolean) : undefined,
@@ -181,7 +260,7 @@ function readField(r: RowReader, index: number, unit: boolean): FieldDef {
  * Prevedie hárky Excelu na šablónu. Podporuje predlohu (hárok „Polia“, jeden riadok = jeden bod)
  * aj starší formát (hárky „Protokol“ a „Body“). Pri chybe vyhodí Error so zoznamom problémov.
  */
-export function parseProtocolSheets(sheets: Record<string, SheetRow[]>): ImportResult {
+export function parseProtocolSheets(sheets: Record<string, SheetRow[]>, groups: WorkGroup[] = []): ImportResult {
   const errors: string[] = [];
   const warnings: string[] = [];
   const polia = findSheet(sheets, 'polia');
@@ -218,7 +297,17 @@ export function parseProtocolSheets(sheets: Record<string, SheetRow[]>): ImportR
   const unit = norm(headerRow.raw('Predmet protokolu', 'Rozsah protokolu')) === 'cela jednotka';
   const seriesRaw = headerRow.str('Rad vozidla', 'Určené pre vozidlo');
   const vehicleSeries = unit ? 'UNIT' : !seriesRaw || norm(seriesRaw) === 'vsetky typy' ? 'ALL' : seriesRaw;
-  const fields = rows.sort((a, b) => a.order - b.order).map(({ reader }, i) => readField(reader, i, unit));
+  const tables = readTables(findSheet(sheets, 'tabulky'), errors);
+  const fields = rows.sort((a, b) => a.order - b.order).map(({ reader }, i) => readField(reader, i, unit, tables));
+  const groupName = headerRow.str('Pracovná skupina');
+  const group = groupName ? groups.find((g) => norm(g.name) === norm(groupName)) : undefined;
+  if (groupName && !group)
+    warnings.push(`Pracovná skupina „${groupName}“ v aplikácii neexistuje – protokol je bez skupiny. Skupinu založte v časti Používatelia a priraďte ju v editore.`);
+  const spotRaw = headerRow.num('Výberová kontrola %', 'Výberová kontrola');
+  if (spotRaw !== undefined && (spotRaw < 0 || spotRaw > 100)) errors.push('„Výberová kontrola %“ musí byť 0 – 100.');
+  const usedTables = tables.filter((x) => fields.some((f) => f.tableId === x.id));
+  if (usedTables.length < tables.length)
+    warnings.push(`Tabuľky bez riadkov boli vynechané: ${tables.filter((x) => !usedTables.includes(x)).map((x) => x.title).join(', ')}.`);
   const effective = headerRow.raw('Platnosť od');
   const template: Template = {
     id: uid(),
@@ -234,7 +323,11 @@ export function parseProtocolSheets(sheets: Record<string, SheetRow[]>): ImportR
       vehicleSlots: unit ? defaultUnitSlots() : [singleVehicleSlot(vehicleSeries === 'ALL' ? 'Vozidlo' : vehicleSeries)],
       templateEffectiveDate: effective ? text(effective) : new Date().toISOString().slice(0, 10),
       subtitle: headerRow.str('Podnadpis') || undefined,
+      approval: headerRow.pick(APPROVAL, 'none', 'Schválenie TK'),
+      spotCheckPercent: spotRaw || undefined,
     },
+    groupId: group?.id,
+    tables: usedTables,
     fields,
     sectionImages: {},
     updatedAt: new Date().toISOString(),

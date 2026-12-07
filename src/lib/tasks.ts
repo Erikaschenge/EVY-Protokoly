@@ -2,7 +2,7 @@ import type { AppUser, Finding, Trainset } from '../types';
 import { PRIORITY_LABEL } from './labels';
 import { can, inMyGroups } from './permissions';
 
-export type TaskKind = 'fix' | 'assign' | 'verify' | 'approve' | 'returned';
+export type TaskKind = 'fix' | 'assign' | 'verify' | 'approve' | 'returned' | 'spot';
 export type Task = { kind: TaskKind; title: string; detail: string; link: string };
 
 export const TASK_SECTION: Record<TaskKind, string> = {
@@ -11,6 +11,7 @@ export const TASK_SECTION: Record<TaskKind, string> = {
   assign: 'Prideliť nové chyby',
   verify: 'Potvrdiť odstránenie chýb',
   approve: 'Schváliť protokoly',
+  spot: 'Výberová kontrola počas skúšky',
 };
 
 /** Úlohy používateľa podľa jeho roly a pracovných skupín. */
@@ -40,6 +41,7 @@ export function tasksFor(user: AppUser | null | undefined, sets: Trainset[], fin
       };
       if (can(user, 'protocol.approve') && p.status === 'review' && inMyGroups(user, p.groupId)) tasks.push({ kind: 'approve', ...base });
       if (can(user, 'protocol.fill') && p.returned && inMyGroups(user, p.groupId)) tasks.push({ kind: 'returned', ...base });
+      if (can(user, 'protocol.spotcheck') && p.spotCheckPending && inMyGroups(user, p.groupId)) tasks.push({ kind: 'spot', ...base });
     }
   }
   return tasks;

@@ -18,6 +18,7 @@ export type Permission =
   | 'protocol.add'
   | 'protocol.delete'
   | 'protocol.approve'
+  | 'protocol.spotcheck'
   | 'set.manage'
   | 'set.delete'
   | 'template.manage'
@@ -39,7 +40,8 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'protocol.reopen': 'Znovu otvárať uzatvorené protokoly',
   'protocol.add': 'Pridávať protokoly do súpravy',
   'protocol.delete': 'Odstraňovať protokoly',
-  'protocol.approve': 'Schvaľovať protokoly a kontrolné body TK',
+  'protocol.approve': 'Schvaľovať protokoly a kontrolné body TK (doklad kontroloval)',
+  'protocol.spotcheck': 'Výberová kontrola počas skúšky (skúšku kontroloval)',
   'set.manage': 'Zakladať a upravovať zákazky a súpravy',
   'set.delete': 'Odstraňovať zákazky',
   'template.manage': 'Spravovať šablóny, sprievodky a balíky',
@@ -57,7 +59,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
 };
 
 const WORKER: Permission[] = ['protocol.fill', 'protocol.close', 'finding.create', 'finding.fix'];
-const FOREMAN: Permission[] = [...WORKER, 'protocol.reopen', 'protocol.add', 'finding.assign', 'finding.edit'];
+const FOREMAN: Permission[] = [...WORKER, 'protocol.reopen', 'protocol.add', 'protocol.spotcheck', 'finding.assign', 'finding.edit'];
 const HEAD_FOREMAN: Permission[] = [...FOREMAN, 'protocol.delete', 'finding.delete', 'reports.export', 'readiness.view', 'groups.all'];
 
 /** Matica oprávnení. Zmena oprávnení je len úprava tohto zoznamu. */
@@ -65,7 +67,7 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   worker: WORKER,
   foreman: FOREMAN,
   head_foreman: HEAD_FOREMAN,
-  inspector: ['finding.create', 'finding.verify', 'protocol.approve', 'groups.all'],
+  inspector: ['finding.create', 'finding.verify', 'protocol.approve', 'protocol.spotcheck', 'groups.all'],
   project_manager: ['set.manage', 'set.delete', 'finding.create', 'reports.export', 'readiness.view', 'groups.all'],
   tpv: [
     'protocol.add',

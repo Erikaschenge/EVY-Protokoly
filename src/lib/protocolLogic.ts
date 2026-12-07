@@ -1,4 +1,4 @@
-import type { Answer, EvalRule, FieldDef, NdtItem, ProtocolInstance, ProtocolSummary, Template } from '../types';
+import type { Answer, EvalRule, FieldDef, NdtItem, ProtocolInstance, ProtocolSummary, TableColumn, TableDef, Template } from '../types';
 
 export const DEFAULT_NDT_METHODS = ['VT', 'MT', 'UT', 'PT'];
 const MAX_QUANTITY = 100;
@@ -13,7 +13,10 @@ export function quantityOf(f: FieldDef): number {
 
 /** Rozbalí body šablóny na konkrétne vyplňované polia (podľa vozidiel jednotky a počtu opakovaní). */
 export function fieldsFor(t: Template): FieldDef[] {
-  return t.fields.flatMap((f) => {
+  return t.fields.flatMap((raw) => {
+    const f = raw.type === 'table_row' ? { ...raw, table: t.tables?.find((x) => x.id === raw.tableId), label: rowLabel(raw, t) } : raw;
+    // Informačný blok sa neopakuje pre vozidlá ani počet kusov.
+    if (f.type === 'info') return [f];
     let expanded: FieldDef[] = [f];
     if (t.header.subjectType === 'vehicle_unit') {
       const slots =
@@ -38,6 +41,42 @@ export function fieldsFor(t: Template): FieldDef[] {
       Array.from({ length: q }, (_, i) => ({ ...x, id: `${x.id}#${i + 1}`, label: `${x.label} (${i + 1}/${q})`, quantity: 1 })),
     );
   });
+}
+
+/** Vstupné (vypĺňané) stĺpce tabuľky. */
+export const isInputColumn = (c: TableColumn) => c.kind !== 'fixed' && c.kind !== 'image';
+
+/** Názov riadku tabuľky: zadaný názov, inak hodnoty pevných stĺpcov (napr. „S240 – 1/2“). */
+export function rowLabel(f: FieldDef, t: Template): string {
+  if (f.label.trim()) return f.label;
+  const table = t.tables?.find((x) => x.id === f.tableId);
+  const fixed = (table?.columns || []).filter((c) => c.kind === 'fixed').map((c) => f.cells?.[c.id] || '').filter(Boolean);
+  return [table?.title, fixed.join(' – ')].filter(Boolean).join(': ') || 'Riadok tabuľky';
+}
+
+/** Hlavička stĺpca s jednotkou, napr. „Teplota skla [°C]“. */
+export const columnHeader = (c: TableColumn) => (c.unit ? `${c.label} [${c.unit}]` : c.label);
+
+const filled = (v: unknown) => (typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' && v.trim() !== '');
+
+/** Výsledok jednej bunky tabuľky (len pre bunky, ktoré sa vyhodnocujú). */
+export function cellResult(c: TableColumn, v: string | number | undefined): 'OK' | 'NOK' | undefined {
+  if (c.kind === 'ok_nok') return v === 'OK' || v === 'NOK' ? v : undefined;
+  if (c.kind === 'number') return evaluateRule(c.rule, typeof v === 'number' ? v : undefined);
+  if (c.kind === 'binary' && c.expectedBinary !== undefined && (v === 0 || v === 1)) return v === c.expectedBinary ? 'OK' : 'NOK';
+  return undefined;
+}
+
+/**
+ * Výsledok riadku tabuľky: NOK, ak je niektorá bunka NOK; OK, ak sú všetky vstupné bunky vyplnené
+ * a aspoň jedna sa vyhodnocuje; inak bez výsledku (len zaznamenané hodnoty).
+ */
+export function tableRowResult(table: TableDef | undefined, cells: Record<string, string | number> = {}): 'OK' | 'NOK' | undefined {
+  const inputs = (table?.columns || []).filter(isInputColumn);
+  const results = inputs.map((c) => cellResult(c, cells[c.id]));
+  if (results.includes('NOK')) return 'NOK';
+  const complete = inputs.length > 0 && inputs.every((c) => filled(cells[c.id]));
+  return complete && results.includes('OK') ? 'OK' : undefined;
 }
 
 /** Prevedie text na číslo. Akceptuje desatinnú čiarku aj bodku. undefined = prázdne, null = neplatné. */
@@ -80,7 +119,10 @@ export function toleranceBounds(r: EvalRule): [number, number] {
 }
 
 export function evaluate(f: FieldDef, value: number | undefined): 'OK' | 'NOK' | undefined {
-  const r = f.rule;
+  return evaluateRule(f.rule, value);
+}
+
+export function evaluateRule(r: EvalRule | undefined, value: number | undefined): 'OK' | 'NOK' | undefined {
   if (!isNum(value) || !r || !ruleIsComplete(r)) return undefined;
   switch (r.kind) {
     case 'range':
@@ -108,27 +150,33 @@ export function evaluate(f: FieldDef, value: number | undefined): 'OK' | 'NOK' |
 
 export function ruleText(f: FieldDef): string {
   if (f.expectedText) return `Predpis: ${f.expectedText}`;
-  const r = f.rule;
+  if (f.type === 'table_row' || f.type === 'info') return '';
+  const t = ruleTextFor(f.rule, f.unit);
+  return t ? `Predpis: ${t}` : '';
+}
+
+/** Text pravidla bez predpony, napr. „30 – 70 %“ alebo „≥ 1 km“. */
+export function ruleTextFor(r: EvalRule | undefined, unit?: string): string {
   if (!r || !ruleIsComplete(r)) return '';
-  const u = f.unit ? ` ${f.unit}` : '';
+  const u = unit ? ` ${unit}` : '';
   const n = formatNumber;
   switch (r.kind) {
     case 'range':
-      return `Predpis: ${n(r.min!)} – ${n(r.max!)}${u}`;
+      return `${n(r.min!)} – ${n(r.max!)}${u}`;
     case 'min':
     case 'gte':
-      return `Predpis: ≥ ${n(r.min!)}${u}`;
+      return `≥ ${n(r.min!)}${u}`;
     case 'gt':
-      return `Predpis: > ${n(r.min!)}${u}`;
+      return `> ${n(r.min!)}${u}`;
     case 'max':
     case 'lte':
-      return `Predpis: ≤ ${n(r.max!)}${u}`;
+      return `≤ ${n(r.max!)}${u}`;
     case 'lt':
-      return `Predpis: < ${n(r.max!)}${u}`;
+      return `< ${n(r.max!)}${u}`;
     case 'eq':
-      return `Predpis: = ${n(r.target!)}${u}`;
+      return `= ${n(r.target!)}${u}`;
     case 'tolerance':
-      return `Predpis: ${n(r.target!)}${u} (−${n(Math.abs(r.minus ?? 0))} / +${n(Math.abs(r.plus ?? 0))})`;
+      return `${n(r.target!)}${u} (−${n(Math.abs(r.minus ?? 0))} / +${n(Math.abs(r.plus ?? 0))})`;
     default:
       return '';
   }
@@ -142,6 +190,7 @@ export function ndtResult(items: NdtItem[], quantity: number): 'OK' | 'NOK' | un
 }
 
 export function isAnswered(f: FieldDef, a?: Answer): boolean {
+  if (f.type === 'info') return true;
   if (!a) return false;
   if (a.result === 'NA') return true;
   switch (f.type) {
@@ -155,6 +204,10 @@ export function isAnswered(f: FieldDef, a?: Answer): boolean {
       const q = quantityOf(f);
       const items = a.items || [];
       return items.length >= q && items.slice(0, q).every((x) => x.result === 'OK' || x.result === 'NOK');
+    }
+    case 'table_row': {
+      const inputs = (f.table?.columns || []).filter(isInputColumn);
+      return inputs.length > 0 && inputs.every((c) => filled(a.cells?.[c.id]));
     }
     default:
       return typeof a.value === 'string' && a.value.trim() !== '';
@@ -183,6 +236,7 @@ export function missingForFields(
 ): MissingItem[] {
   const result: MissingItem[] = [];
   for (const f of fields) {
+    if (f.type === 'info') continue;
     const a = answers[f.id];
     if (f.required && !isAnswered(f, a)) {
       result.push({ field: f, reason: 'answer' });
@@ -214,6 +268,7 @@ export function summarize(p: ProtocolInstance): ProtocolSummary {
     groupId: p.templateSnapshot?.groupId,
     approval: p.templateSnapshot?.header.approval || 'none',
     returned: p.status === 'in_progress' && !!p.returnNote ? true : undefined,
+    spotCheckPending: p.spotCheckRequired && !p.signatures?.spotCheck && p.status !== 'closed' ? true : undefined,
     updatedAt: p.updatedAt,
   };
 }
@@ -248,6 +303,11 @@ export function displayValue(f: FieldDef, a?: Answer): string {
       const meaning = a.value === 0 ? f.zeroMeaning : f.oneMeaning;
       return `${a.value}${meaning ? ` (${meaning})` : ''}`;
     }
+    case 'table_row':
+      return (f.table?.columns || [])
+        .filter(isInputColumn)
+        .map((c) => `${c.label}: ${cellText(c, a.cells?.[c.id]) || '–'}`)
+        .join('; ');
     case 'ndt':
       return (a.items || [])
         .slice(0, quantityOf(f))
@@ -262,6 +322,23 @@ export function displayValue(f: FieldDef, a?: Answer): string {
   }
 }
 
+/** Text bunky tabuľky pre tlač a prehľady. */
+export function cellText(c: TableColumn, v: string | number | undefined): string {
+  if (v === undefined || v === '') return '';
+  if (c.kind === 'number' && typeof v === 'number') return formatNumber(v);
+  if (c.kind === 'binary' && (v === 0 || v === 1)) {
+    const meaning = v === 0 ? c.zeroMeaning : c.oneMeaning;
+    return meaning || String(v);
+  }
+  return String(v);
+}
+
+/** Náhodný výber protokolu na výberovú kontrolu podľa percenta v šablóne. */
+export function rollSpotCheck(t: Template, random: () => number = Math.random): boolean {
+  const pct = t.header.spotCheckPercent || 0;
+  return pct > 0 && random() * 100 < pct;
+}
+
 /** Kontrola šablóny pred uložením. Vráti zoznam problémov; prázdny zoznam = v poriadku. */
 export function validateTemplate(t: Template): string[] {
   const errors: string[] = [];
@@ -270,12 +347,31 @@ export function validateTemplate(t: Template): string[] {
   if (t.status === 'active' && !t.fields.length) errors.push('Aktívny protokol musí mať aspoň jeden bod.');
   if (t.header.approval === 'points' && t.fields.length && !t.fields.some((f) => f.inspectionPoint))
     errors.push('Pri schvaľovaní „kontrolné body TK“ označte aspoň jeden bod ako kontrolný bod TK.');
+  const pct = t.header.spotCheckPercent;
+  if (pct !== undefined && (!Number.isFinite(pct) || pct < 0 || pct > 100)) errors.push('Výberová kontrola musí byť 0 – 100 %.');
+  const tableIds = new Set<string>();
+  for (const table of t.tables || []) {
+    const where = `Tabuľka „${table.title || table.id}“`;
+    if (tableIds.has(table.id)) errors.push(`${where}: duplicitné ID tabuľky.`);
+    tableIds.add(table.id);
+    if (!table.title.trim()) errors.push(`${where}: chýba nadpis.`);
+    if (!table.columns.some(isInputColumn)) errors.push(`${where}: musí mať aspoň jeden vypĺňaný stĺpec.`);
+    table.columns.forEach((c, i) => {
+      if (!c.label.trim()) errors.push(`${where}: stĺpec ${i + 1} nemá názov.`);
+      if (c.kind === 'number' && c.rule && c.rule.kind !== 'none' && c.rule.kind !== 'manual' && !ruleIsComplete(c.rule))
+        errors.push(`${where}, stĺpec „${c.label}“: pravidlo nemá vyplnené všetky hodnoty.`);
+    });
+  }
   const seen = new Set<string>();
   t.fields.forEach((f, i) => {
     const where = `Bod ${i + 1}${f.label ? ` „${f.label}“` : ''}`;
     if (seen.has(f.id)) errors.push(`${where}: duplicitné ID bodu „${f.id}“.`);
     seen.add(f.id);
-    if (!f.label.trim()) errors.push(`${where}: chýba názov bodu.`);
+    if (f.type === 'table_row') {
+      if (!f.tableId || !tableIds.has(f.tableId)) errors.push(`${where}: riadok odkazuje na neexistujúcu tabuľku.`);
+    } else if (f.type === 'info') {
+      if (!f.label.trim() && !f.help?.trim()) errors.push(`${where}: informačný blok nemá text.`);
+    } else if (!f.label.trim()) errors.push(`${where}: chýba názov bodu.`);
     if (!f.section.trim()) errors.push(`${where}: chýba sekcia.`);
     if (f.type === 'single_choice' && !f.options?.length)
       errors.push(`${where}: zadajte aspoň jednu možnosť výberu.`);
