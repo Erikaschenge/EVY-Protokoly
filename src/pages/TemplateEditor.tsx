@@ -8,6 +8,21 @@ import { now, uid } from '../lib/ids';
 import { compressToDataUrl } from '../lib/images';
 import { DEFAULT_NDT_METHODS, formatNumber, parseDecimal, ruleText, validateTemplate } from '../lib/protocolLogic';
 import { defaultUnitSlots, singleVehicleSlot } from '../lib/templateDefaults';
+import {
+  addChapter,
+  chapterFields,
+  chapterItems,
+  chapterList,
+  deleteChapter,
+  insertFields,
+  moveChapter,
+  moveItem,
+  moveRow,
+  moveToChapter,
+  normalizeChapters,
+  removeFields,
+  renameChapter,
+} from '../lib/chapters';
 import { APPROVAL_LABEL } from '../lib/labels';
 import { requirePermission } from '../lib/session';
 import { groupRepo, templateRepo } from '../repository';
@@ -210,119 +225,259 @@ function ColumnEditor({ c, set, remove, move, first, last }: { c: TableColumn; s
   );
 }
 
-function TablesEditor({ t, setT }: { t: Template; setT: (t: Template) => void }) {
-  const tables = t.tables || [];
-  const setTable = (id: string, p: Partial<TableDef>) => setT({ ...t, tables: tables.map((x) => (x.id === id ? { ...x, ...p } : x)) });
+type ItemControls = {
+  up?: () => void;
+  down?: () => void;
+  chapters: string[];
+  moveTo: (chapter: string) => void;
+  remove: () => void;
+};
+
+/** Názov kapitoly – uloží sa po opustení poľa alebo Enter (počas písania sa kapitola nepremenúva). */
+function ChapterName({ name, onCommit }: { name: string; onCommit: (v: string) => boolean }) {
+  const [draft, setDraft] = useState(name);
+  useEffect(() => setDraft(name), [name]);
+  const commit = () => {
+    if (!onCommit(draft)) setDraft(name);
+  };
   return (
-    <>
-      <h2>Tabuľky ({tables.length})</h2>
-      <p className="subjectLine">
-        Tabuľka určuje stĺpce pre body typu „Riadok tabuľky“ – napr. Spínač, Poloha (pevný text) a Teplota skla, Signálka, Vyhovuje (vypĺňa pracovník).
-      </p>
-      {tables.map((table) => {
-        const used = t.fields.filter((f) => f.tableId === table.id).length;
-        const setCol = (cid: string, p: Partial<TableColumn>) => setTable(table.id, { columns: table.columns.map((c) => (c.id === cid ? { ...c, ...p } : c)) });
-        return (
-          <section className="editorCard" key={table.id}>
-            <div className="chapterHead">
-              <label className="wide">
-                Nadpis tabuľky
-                <input value={table.title} onChange={(e) => setTable(table.id, { title: e.target.value })} />
-              </label>
-              <small>{used} riadkov</small>
-            </div>
-            {table.columns.map((c, i) => (
-              <ColumnEditor
-                key={c.id}
-                c={c}
-                first={i === 0}
-                last={i === table.columns.length - 1}
-                set={(p) => setCol(c.id, p)}
-                remove={() => setTable(table.id, { columns: table.columns.filter((x) => x.id !== c.id) })}
-                move={(d) => {
-                  const cols = [...table.columns];
-                  const [x] = cols.splice(i, 1);
-                  cols.splice(i + d, 0, x);
-                  setTable(table.id, { columns: cols });
-                }}
-              />
+    <label className="chapterNameInput">
+      Názov kapitoly
+      <input
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        }}
+      />
+    </label>
+  );
+}
+
+function NewChapter({ existing, onAdd }: { existing: string[]; onAdd: (name: string) => void }) {
+  const [name, setName] = useState('');
+  const trimmed = name.trim();
+  const duplicate = existing.includes(trimmed);
+  const add = () => {
+    if (!trimmed || duplicate) return;
+    onAdd(trimmed);
+    setName('');
+  };
+  return (
+    <section className="editorCard newChapter">
+      <label>
+        Nová kapitola
+        <input
+          value={name}
+          placeholder="napr. Kabína strojvodcu"
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') add();
+          }}
+        />
+      </label>
+      <button type="button" onClick={add} disabled={!trimmed || duplicate}>
+        + Pridať kapitolu
+      </button>
+      {duplicate && <small className="required">Kapitola s týmto názvom už existuje.</small>}
+    </section>
+  );
+}
+
+/** Tabuľka v kapitole: nadpis, stĺpce, spoločné nastavenia riadkov a riadky s pevnými hodnotami. */
+function TableGroupEditor({
+  t,
+  setT,
+  tableId,
+  rows,
+  ctl,
+  addImage,
+  newRow,
+}: {
+  t: Template;
+  setT: (t: Template) => void;
+  tableId: string;
+  rows: FieldDef[];
+  ctl: ItemControls;
+  addImage: (fieldId: string, files: FileList | null) => void;
+  newRow: () => FieldDef;
+}) {
+  const table = (t.tables || []).find((x) => x.id === tableId);
+  if (!table) return <div className="error">Tabuľka riadkov chýba v šablóne.</div>;
+  const tables = t.tables || [];
+  const setTable = (p: Partial<TableDef>) => setT({ ...t, tables: tables.map((x) => (x.id === table.id ? { ...x, ...p } : x)) });
+  const setCol = (cid: string, p: Partial<TableColumn>) => setTable({ columns: table.columns.map((c) => (c.id === cid ? { ...c, ...p } : c)) });
+  const fixedCols = table.columns.filter((c) => c.kind === 'fixed' || c.kind === 'image');
+  const rowIds = rows.map((r) => r.id);
+  const patchRow = (id: string, p: Partial<FieldDef>) => setT({ ...t, fields: t.fields.map((f) => (f.id === id ? { ...f, ...p } : f)) });
+  const patchAll = (p: Partial<FieldDef>) => setT({ ...t, fields: t.fields.map((f) => (rowIds.includes(f.id) ? { ...f, ...p } : f)) });
+  const first = rows[0];
+  return (
+    <section className="editorCard tableEditor">
+      <div className="tableEditorHead">
+        <label className="wide">
+          Nadpis tabuľky
+          <input value={table.title} onChange={(e) => setTable({ title: e.target.value })} />
+        </label>
+        <label>
+          Kapitola
+          <select value={first.section} onChange={(e) => ctl.moveTo(e.target.value)}>
+            {ctl.chapters.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
             ))}
-            <div className="toolbar">
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => setTable(table.id, { columns: [...table.columns, { id: uid(), label: 'Nový stĺpec', kind: 'fixed' }] })}
-              >
-                + Pridať stĺpec
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  const rowId = uid();
-                  setT({
-                    ...t,
-                    tables,
-                    fields: [
-                      ...t.fields,
-                      {
-                        id: rowId,
-                        section: t.fields.find((f) => f.tableId === table.id)?.section || t.fields[t.fields.length - 1]?.section || 'Nová sekcia',
-                        label: '',
-                        type: 'table_row',
-                        tableId: table.id,
-                        cells: {},
-                        required: true,
-                        allowNA: false,
-                        photoMode: 'on_fail',
-                        minPhotos: 1,
-                        scope: 'inspection',
-                      },
-                    ],
-                  });
-                }}
-              >
-                + Pridať riadok tabuľky
-              </button>
-              <button
-                type="button"
-                className="danger"
-                disabled={used > 0}
-                title={used ? 'Najprv odstráňte riadky tejto tabuľky' : undefined}
-                onClick={() => setT({ ...t, tables: tables.filter((x) => x.id !== table.id) })}
-              >
-                Odstrániť tabuľku
-              </button>
-            </div>
-          </section>
-        );
-      })}
-      <div className="toolbar">
-        <button
-          type="button"
-          className="secondary"
-          onClick={() =>
-            setT({
-              ...t,
-              tables: [
-                ...tables,
-                {
-                  id: uid(),
-                  title: 'Nová tabuľka',
-                  columns: [
-                    { id: uid(), label: 'Spínač', kind: 'fixed' },
-                    { id: uid(), label: 'Poloha', kind: 'fixed' },
-                    { id: uid(), label: 'Vyhovuje', kind: 'ok_nok' },
-                  ],
-                },
-              ],
-            })
-          }
-        >
-          + Pridať tabuľku
-        </button>
+          </select>
+        </label>
+        <div className="editorActions">
+          <button type="button" className="secondary" disabled={!ctl.up} onClick={ctl.up} aria-label="Tabuľku vyššie">
+            ↑
+          </button>
+          <button type="button" className="secondary" disabled={!ctl.down} onClick={ctl.down} aria-label="Tabuľku nižšie">
+            ↓
+          </button>
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              if (window.confirm(`Odstrániť tabuľku „${table.title}“ aj s ${rows.length} riadkami?`)) ctl.remove();
+            }}
+          >
+            Odstrániť tabuľku
+          </button>
+        </div>
       </div>
-    </>
+
+      <details className="columnsBox">
+        <summary>
+          Stĺpce tabuľky ({table.columns.length}): {table.columns.map((c) => c.label).join(' | ')}
+        </summary>
+        {table.columns.map((c, i) => (
+          <ColumnEditor
+            key={c.id}
+            c={c}
+            first={i === 0}
+            last={i === table.columns.length - 1}
+            set={(p) => setCol(c.id, p)}
+            remove={() => setTable({ columns: table.columns.filter((x) => x.id !== c.id) })}
+            move={(d) => {
+              const cols = [...table.columns];
+              const [x] = cols.splice(i, 1);
+              cols.splice(i + d, 0, x);
+              setTable({ columns: cols });
+            }}
+          />
+        ))}
+        <button type="button" className="secondary small" onClick={() => setTable({ columns: [...table.columns, { id: uid(), label: 'Nový stĺpec', kind: 'fixed' }] })}>
+          + Pridať stĺpec
+        </button>
+      </details>
+
+      <div className="checkRow rowSettings">
+        <span>Všetky riadky:</span>
+        <label className="check">
+          <input type="checkbox" checked={!!first.required} onChange={(e) => patchAll({ required: e.target.checked })} />
+          Povinné
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={!!first.allowNA} onChange={(e) => patchAll({ allowNA: e.target.checked })} />
+          Povoliť N/A
+        </label>
+        <label>
+          Fotografia
+          <select value={first.photoMode || 'optional'} onChange={(e) => patchAll({ photoMode: e.target.value as PhotoMode })}>
+            <option value="optional">Nepovinná</option>
+            <option value="always">Povinná vždy</option>
+            <option value="on_fail">Povinná pri NOK</option>
+          </select>
+        </label>
+        {first.photoMode && first.photoMode !== 'optional' && (
+          <label>
+            Min. počet
+            <input
+              type="number"
+              min={1}
+              value={Math.max(1, first.minPhotos || 0)}
+              onChange={(e) => patchAll({ minPhotos: Math.max(1, Math.floor(Number(e.target.value) || 1)) })}
+            />
+          </label>
+        )}
+      </div>
+
+      <div className="tableScroll">
+        <table className="rowsTable">
+          <thead>
+            <tr>
+              <th>#</th>
+              {fixedCols.map((c) => (
+                <th key={c.id}>{c.label}</th>
+              ))}
+              <th>Názov riadku v reportoch (nepovinný)</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, ri) => (
+              <tr key={r.id}>
+                <td>{ri + 1}</td>
+                {fixedCols.map((c) => (
+                  <td key={c.id}>
+                    {c.kind === 'image' ? (
+                      r.referenceImages?.[0] ? (
+                        <span className="rowImage">
+                          <img src={r.referenceImages[0].dataUrl} alt={c.label} />
+                          <button type="button" className="linkButton" aria-label="Odstrániť obrázok" onClick={() => patchRow(r.id, { referenceImages: [] })}>
+                            ×
+                          </button>
+                        </span>
+                      ) : (
+                        <label className="upload small">
+                          Obrázok
+                          <input hidden type="file" accept="image/*" onChange={(e) => addImage(r.id, e.target.files)} />
+                        </label>
+                      )
+                    ) : (
+                      <input value={r.cells?.[c.id] || ''} onChange={(e) => patchRow(r.id, { cells: { ...r.cells, [c.id]: e.target.value } })} />
+                    )}
+                  </td>
+                ))}
+                <td>
+                  <input value={r.label} placeholder="automaticky z hodnôt" onChange={(e) => patchRow(r.id, { label: e.target.value })} />
+                </td>
+                <td className="rowActions">
+                  <button type="button" className="secondary small" disabled={ri === 0} onClick={() => setT(moveRow(t, r.id, -1))} aria-label="Riadok vyššie">
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary small"
+                    disabled={ri === rows.length - 1}
+                    onClick={() => setT(moveRow(t, r.id, 1))}
+                    aria-label="Riadok nižšie"
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    className="danger small"
+                    disabled={rows.length === 1}
+                    title={rows.length === 1 ? 'Posledný riadok – odstráňte celú tabuľku' : undefined}
+                    onClick={() => setT({ ...t, fields: t.fields.filter((f) => f.id !== r.id) })}
+                    aria-label="Odstrániť riadok"
+                  >
+                    ×
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <button type="button" className="secondary small" onClick={() => setT(insertFields(t, first.section, [newRow()], rows[rows.length - 1].id))}>
+        + Riadok tabuľky
+      </button>
+    </section>
   );
 }
 
@@ -381,8 +536,6 @@ export function TemplateEditor() {
   const wasActive = loaded.data?.status === 'active';
   const unit = t.vehicleSeries === 'UNIT';
   const patch = (fid: string, p: Partial<FieldDef>) => setT({ ...t, fields: t.fields.map((f) => (f.id === fid ? { ...f, ...p } : f)) });
-  const sections = [...new Set(t.fields.map((f) => f.section).filter(Boolean))];
-  const sectionImages = t.sectionImages || {};
   const slots = unit ? (t.header.vehicleSlots.length > 1 ? t.header.vehicleSlots : defaultUnitSlots()) : t.header.vehicleSlots;
 
   const addSectionImage = (section: string, files: FileList | null) =>
@@ -424,13 +577,13 @@ export function TemplateEditor() {
 
   /** Šablóna tak, ako sa uloží (doplnené vozidlá a rozsah bodov podľa príslušnosti). */
   const prepare = (): Template => ({
-    ...t,
+    ...normalizeChapters(t),
     header: {
       ...t.header,
       subjectType: unit ? 'vehicle_unit' : 'single_vehicle',
       vehicleSlots: unit ? slots : [singleVehicleSlot(t.vehicleSeries === 'ALL' || !t.vehicleSeries ? 'Vozidlo' : t.vehicleSeries)],
     },
-    fields: t.fields.map((f) => ({ ...f, scope: unit ? f.scope : 'inspection' })),
+    fields: normalizeChapters(t).fields.map((f) => ({ ...f, scope: unit ? f.scope : 'inspection' })),
   });
 
   const save = () =>
@@ -443,178 +596,19 @@ export function TemplateEditor() {
       n('/templates');
     });
 
-  return (
-    <Shell title="Editor protokolu">
-      {wasActive && (
-        <Notice>
-          Protokol je aktívny. Zmeny sa prejavia iba v novo vytvorených protokoloch – už existujúce protokoly majú uloženú pôvodnú verziu šablóny.
-          Pri podstatnej zmene zvýšte číslo verzie.
-        </Notice>
-      )}
-      <ErrorBox message={action.error} onClose={() => action.setError('')} />
-      <div className="toolbar previewToolbar">
-        <button type="button" className="secondary" onClick={() => setPreview(true)}>
-          Náhľad protokolu
-        </button>
-      </div>
-      {t.updatedBy && (
-        <p className="subjectLine">
-          Naposledy upravil {t.updatedBy}, {new Date(t.updatedAt).toLocaleString('sk-SK')}
-        </p>
-      )}
-      <div className="form grid2">
-        <label>
-          Kód *
-          <input value={t.code} onChange={(e) => setT({ ...t, code: e.target.value })} />
-        </label>
-        <label>
-          Názov *
-          <input value={t.name} onChange={(e) => setT({ ...t, name: e.target.value })} />
-        </label>
-        <label>
-          Príslušnosť šablóny
-          <select value={t.vehicleSeries || ''} onChange={(e) => setT({ ...t, vehicleSeries: e.target.value })}>
-            <option value="">Vyberte</option>
-            {['HV5', 'VV5', 'VV6', 'HV6'].map((x) => (
-              <option key={x} value={x}>
-                {x}
-              </option>
-            ))}
-            <option value="ALL">Všetky vozidlá</option>
-            <option value="UNIT">Celá jednotka</option>
-            {t.vehicleSeries && !['HV5', 'VV5', 'VV6', 'HV6', 'ALL', 'UNIT'].includes(t.vehicleSeries) && <option>{t.vehicleSeries}</option>}
-          </select>
-        </label>
-        <label>
-          Verzia
-          <input value={t.version} onChange={(e) => setT({ ...t, version: e.target.value })} />
-        </label>
-        <label>
-          Dátum účinnosti
-          <input type="date" value={t.header.templateEffectiveDate} onChange={(e) => setT({ ...t, header: { ...t.header, templateEffectiveDate: e.target.value } })} />
-        </label>
-        <label>
-          Podnadpis v tlači
-          <input
-            value={t.header.subtitle || ''}
-            placeholder="napr. Vstupný / výstupný protokol"
-            onChange={(e) => setT({ ...t, header: { ...t.header, subtitle: e.target.value || undefined } })}
-          />
-        </label>
-        <label>
-          Meradlá
-          <select
-            value={t.header.measuringMode}
-            onChange={(e) => setT({ ...t, header: { ...t.header, measuringMode: e.target.value as MeasuringMode } })}
-          >
-            <option value="hidden">Nepoužívajú sa</option>
-            <option value="optional">Voliteľné</option>
-            <option value="required">Povinné pred uzatvorením</option>
-          </select>
-        </label>
-        <label>
-          Pracovná skupina
-          <select value={t.groupId || ''} onChange={(e) => setT({ ...t, groupId: e.target.value || undefined })}>
-            <option value="">Bez skupiny (vidia všetci)</option>
-            {(groups.data || [])
-              .filter((g) => g.active || g.id === t.groupId)
-              .map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          Schválenie kontrolórom TK
-          <select
-            value={t.header.approval || 'none'}
-            onChange={(e) => setT({ ...t, header: { ...t.header, approval: e.target.value as ApprovalMode } })}
-          >
-            {(Object.keys(APPROVAL_LABEL) as ApprovalMode[]).map((k) => (
-              <option key={k} value={k}>
-                {k === 'none' ? 'Nevyžaduje sa – pracovník uzatvára sám' : k === 'protocol' ? 'Kontrolór schvaľuje celý protokol' : 'Kontrolór potvrdzuje vybrané kontrolné body'}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Výberová kontrola počas skúšky [%]
-          <input
-            type="number"
-            min={0}
-            max={100}
-            step={1}
-            value={t.header.spotCheckPercent ?? ''}
-            placeholder="0 = bez výberovej kontroly"
-            onChange={(e) =>
-              setT({ ...t, header: { ...t.header, spotCheckPercent: e.target.value === '' ? undefined : Math.max(0, Math.min(100, Number(e.target.value))) } })
-            }
-          />
-        </label>
-        <label>
-          Stav
-          <select value={t.status} onChange={(e) => setT({ ...t, status: e.target.value as TemplateStatus })}>
-            <option value="draft">Návrh</option>
-            <option value="active">Aktívny</option>
-            <option value="archived">Archívny</option>
-          </select>
-        </label>
-        <label className="wide">
-          Popis
-          <textarea rows={2} value={t.description} onChange={(e) => setT({ ...t, description: e.target.value })} />
-        </label>
-      </div>
-
-      <h2>Obrázky kapitol</h2>
-      {sections.length === 0 && <Notice>Najprv pridajte kontrolný bod a zadajte názov kapitoly.</Notice>}
-      {sections.map((sec) => (
-        <section className="editorCard" key={sec}>
-          <div className="chapterHead">
-            <div>
-              <strong>{sec}</strong>
-              <small>Obrázok sa zobrazí vo veľkom formáte nad bodmi kapitoly.</small>
-            </div>
-            <label className="upload">
-              Pridať obrázok kapitoly
-              <input hidden type="file" accept="image/*" onChange={(e) => addSectionImage(sec, e.target.files)} />
-            </label>
-          </div>
-          {(sectionImages[sec] || []).length > 0 && (
-            <div className="chapterImages">
-              {(sectionImages[sec] || []).map((x) => (
-                <figure key={x.id}>
-                  <img src={x.dataUrl} alt={x.caption || x.name} />
-                  <input
-                    placeholder="Popis obrázka"
-                    value={x.caption || ''}
-                    onChange={(e) =>
-                      setT({ ...t, sectionImages: { ...sectionImages, [sec]: sectionImages[sec].map((y) => (y.id === x.id ? { ...y, caption: e.target.value } : y)) } })
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="danger"
-                    onClick={() => setT({ ...t, sectionImages: { ...sectionImages, [sec]: sectionImages[sec].filter((y) => y.id !== x.id) } })}
-                  >
-                    Odstrániť obrázok
-                  </button>
-                </figure>
-              ))}
-            </div>
-          )}
-        </section>
-      ))}
-
-      <TablesEditor t={t} setT={setT} />
-
-      <h2>Kontrolné body ({t.fields.length})</h2>
-      {t.fields.map((f, i) => (
+  /** Karta jedného bodu (alebo informačného bloku) v kapitole. */
+  const fieldCard = (f: FieldDef, ctl: ItemControls) => (
         <section className="editorCard" key={f.id}>
           <div className="editGrid">
             <label>
-              Sekcia
-              <input value={f.section} onChange={(e) => patch(f.id, { section: e.target.value })} />
+              Kapitola
+              <select value={f.section} onChange={(e) => ctl.moveTo(e.target.value)}>
+                {ctl.chapters.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               {f.type === 'info' ? 'Nadpis (nepovinný)' : f.type === 'table_row' ? 'Názov riadku (nepovinný)' : 'Názov bodu'}
@@ -623,7 +617,7 @@ export function TemplateEditor() {
             <label>
               Typ
               <select value={f.type} onChange={(e) => changeType(f, e.target.value as FieldType)}>
-                {(Object.keys(TYPE_LABEL) as FieldType[]).map((x) => (
+                {(Object.keys(TYPE_LABEL) as FieldType[]).filter((x) => x !== 'table_row' || f.type === 'table_row').map((x) => (
                   <option key={x} value={x}>
                     {TYPE_LABEL[x]}
                   </option>
@@ -816,32 +810,10 @@ export function TemplateEditor() {
             </div>
           )}
           <div className="editorActions">
-            <button
-              type="button"
-              className="secondary"
-              disabled={i === 0}
-              aria-label="Posunúť vyššie"
-              onClick={() => {
-                const a = [...t.fields];
-                const [x] = a.splice(i, 1);
-                a.splice(i - 1, 0, x);
-                setT({ ...t, fields: a });
-              }}
-            >
+            <button type="button" className="secondary" disabled={!ctl.up} aria-label="Posunúť vyššie" onClick={ctl.up}>
               ↑
             </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={i === t.fields.length - 1}
-              aria-label="Posunúť nižšie"
-              onClick={() => {
-                const a = [...t.fields];
-                const [x] = a.splice(i, 1);
-                a.splice(i + 1, 0, x);
-                setT({ ...t, fields: a });
-              }}
-            >
+            <button type="button" className="secondary" disabled={!ctl.down} aria-label="Posunúť nižšie" onClick={ctl.down}>
               ↓
             </button>
             <label className="upload">
@@ -852,41 +824,293 @@ export function TemplateEditor() {
               type="button"
               className="danger"
               onClick={() => {
-                if (window.confirm(`Zmazať bod „${f.label}“?`)) setT({ ...t, fields: t.fields.filter((x) => x.id !== f.id) });
+                if (window.confirm(`Zmazať ${f.type === 'info' ? 'informačný blok' : `bod „${f.label}“`}?`)) setT(removeFields(t, [f.id]));
               }}
             >
               Zmazať
             </button>
           </div>
         </section>
-      ))}
-      <div className="toolbar">
-        <button
-          type="button"
-          onClick={() =>
-            setT({
-              ...t,
-              fields: [
-                ...t.fields,
-                {
-                  id: uid(),
-                  section: t.fields[t.fields.length - 1]?.section || 'Nová sekcia',
-                  label: 'Nový bod',
-                  type: 'ok_nok',
-                  required: true,
-                  allowNA: true,
-                  photoMode: 'on_fail',
-                  minPhotos: 1,
-                  scope: 'inspection',
-                  referenceImages: [],
-                },
-              ],
-            })
-          }
-        >
-          + Pridať bod
+  );
+
+  const chapters = chapterList(t);
+  const newPoint = (chapter: string, type: FieldType): FieldDef => ({
+    id: uid(),
+    section: chapter,
+    label: type === 'info' ? '' : 'Nový bod',
+    help: type === 'info' ? 'Text pokynov' : undefined,
+    type,
+    required: type !== 'info',
+    allowNA: type === 'ok_nok',
+    photoMode: 'on_fail',
+    minPhotos: 1,
+    scope: 'inspection',
+    referenceImages: [],
+  });
+  const addTable = (chapter: string) => {
+    const table: TableDef = {
+      id: uid(),
+      title: 'Nová tabuľka',
+      columns: [
+        { id: uid(), label: 'Spínač', kind: 'fixed' },
+        { id: uid(), label: 'Poloha', kind: 'fixed' },
+        { id: uid(), label: 'Vyhovuje', kind: 'ok_nok' },
+      ],
+    };
+    const row: FieldDef = { ...newPoint(chapter, 'table_row'), label: '', tableId: table.id, cells: {}, allowNA: false };
+    setT(insertFields({ ...t, tables: [...(t.tables || []), table] }, chapter, [row]));
+  };
+  const commitChapterName = (from: string, to: string) => {
+    const name = to.trim();
+    if (!name || name === from) return false;
+    if (chapters.includes(name)) {
+      action.setError(`Kapitola „${name}“ už existuje.`);
+      return false;
+    }
+    setT(renameChapter(t, from, name));
+    return true;
+  };
+
+  return (
+    <Shell title="Editor protokolu">
+      {wasActive && (
+        <Notice>
+          Protokol je aktívny. Zmeny sa prejavia iba v novo vytvorených protokoloch – už existujúce protokoly majú uloženú pôvodnú verziu šablóny.
+          Pri podstatnej zmene zvýšte číslo verzie.
+        </Notice>
+      )}
+      <ErrorBox message={action.error} onClose={() => action.setError('')} />
+      <div className="toolbar previewToolbar">
+        <button type="button" className="secondary" onClick={() => setPreview(true)}>
+          Náhľad protokolu
         </button>
       </div>
+      {t.updatedBy && (
+        <p className="subjectLine">
+          Naposledy upravil {t.updatedBy}, {new Date(t.updatedAt).toLocaleString('sk-SK')}
+        </p>
+      )}
+      <div className="form grid2">
+        <label>
+          Kód *
+          <input value={t.code} onChange={(e) => setT({ ...t, code: e.target.value })} />
+        </label>
+        <label>
+          Názov *
+          <input value={t.name} onChange={(e) => setT({ ...t, name: e.target.value })} />
+        </label>
+        <label>
+          Príslušnosť šablóny
+          <select value={t.vehicleSeries || ''} onChange={(e) => setT({ ...t, vehicleSeries: e.target.value })}>
+            <option value="">Vyberte</option>
+            {['HV5', 'VV5', 'VV6', 'HV6'].map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
+            <option value="ALL">Všetky vozidlá</option>
+            <option value="UNIT">Celá jednotka</option>
+            {t.vehicleSeries && !['HV5', 'VV5', 'VV6', 'HV6', 'ALL', 'UNIT'].includes(t.vehicleSeries) && <option>{t.vehicleSeries}</option>}
+          </select>
+        </label>
+        <label>
+          Verzia
+          <input value={t.version} onChange={(e) => setT({ ...t, version: e.target.value })} />
+        </label>
+        <label>
+          Dátum účinnosti
+          <input type="date" value={t.header.templateEffectiveDate} onChange={(e) => setT({ ...t, header: { ...t.header, templateEffectiveDate: e.target.value } })} />
+        </label>
+        <label>
+          Podnadpis v tlači
+          <input
+            value={t.header.subtitle || ''}
+            placeholder="napr. Vstupný / výstupný protokol"
+            onChange={(e) => setT({ ...t, header: { ...t.header, subtitle: e.target.value || undefined } })}
+          />
+        </label>
+        <label>
+          Meradlá
+          <select
+            value={t.header.measuringMode}
+            onChange={(e) => setT({ ...t, header: { ...t.header, measuringMode: e.target.value as MeasuringMode } })}
+          >
+            <option value="hidden">Nepoužívajú sa</option>
+            <option value="optional">Voliteľné</option>
+            <option value="required">Povinné pred uzatvorením</option>
+          </select>
+        </label>
+        <label>
+          Pracovná skupina
+          <select value={t.groupId || ''} onChange={(e) => setT({ ...t, groupId: e.target.value || undefined })}>
+            <option value="">Bez skupiny (vidia všetci)</option>
+            {(groups.data || [])
+              .filter((g) => g.active || g.id === t.groupId)
+              .map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label>
+          Schválenie kontrolórom TK
+          <select
+            value={t.header.approval || 'none'}
+            onChange={(e) => setT({ ...t, header: { ...t.header, approval: e.target.value as ApprovalMode } })}
+          >
+            {(Object.keys(APPROVAL_LABEL) as ApprovalMode[]).map((k) => (
+              <option key={k} value={k}>
+                {k === 'none' ? 'Nevyžaduje sa – pracovník uzatvára sám' : k === 'protocol' ? 'Kontrolór schvaľuje celý protokol' : 'Kontrolór potvrdzuje vybrané kontrolné body'}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Výberová kontrola počas skúšky [%]
+          <input
+            type="number"
+            min={0}
+            max={100}
+            step={1}
+            value={t.header.spotCheckPercent ?? ''}
+            placeholder="0 = bez výberovej kontroly"
+            onChange={(e) =>
+              setT({ ...t, header: { ...t.header, spotCheckPercent: e.target.value === '' ? undefined : Math.max(0, Math.min(100, Number(e.target.value))) } })
+            }
+          />
+        </label>
+        <label>
+          Stav
+          <select value={t.status} onChange={(e) => setT({ ...t, status: e.target.value as TemplateStatus })}>
+            <option value="draft">Návrh</option>
+            <option value="active">Aktívny</option>
+            <option value="archived">Archívny</option>
+          </select>
+        </label>
+        <label className="wide">
+          Popis
+          <textarea rows={2} value={t.description} onChange={(e) => setT({ ...t, description: e.target.value })} />
+        </label>
+      </div>
+
+      <h2>Kapitoly a body ({t.fields.length})</h2>
+      {!chapters.length && <Notice>Šablóna zatiaľ nemá kapitoly. Začnite pridaním prvej kapitoly.</Notice>}
+      {chapters.map((ch, ci) => {
+        const items = chapterItems(chapterFields(t, ch));
+        const images = (t.sectionImages || {})[ch] || [];
+        const ctlFor = (ii: number, ids: string[]): ItemControls => ({
+          up: ii > 0 ? () => setT(moveItem(t, ch, ii, -1)) : undefined,
+          down: ii < items.length - 1 ? () => setT(moveItem(t, ch, ii, 1)) : undefined,
+          chapters,
+          moveTo: (target) => target !== ch && setT(moveToChapter(t, ids, target)),
+          remove: () => setT(removeFields(t, ids)),
+        });
+        return (
+          <details className="chapterCard" key={ci} open>
+            <summary>
+              <span className="chapterNo">{ci + 1}</span>
+              <strong>{ch}</strong>
+              <small>
+                {items.length} {items.length === 1 ? 'položka' : items.length >= 2 && items.length <= 4 ? 'položky' : 'položiek'}
+              </small>
+            </summary>
+            <div className="chapterTools">
+              <ChapterName name={ch} onCommit={(v) => commitChapterName(ch, v)} />
+              <button type="button" className="secondary small" disabled={ci === 0} onClick={() => setT(moveChapter(t, ch, -1))} aria-label="Kapitolu vyššie">
+                ↑ Kapitola
+              </button>
+              <button
+                type="button"
+                className="secondary small"
+                disabled={ci === chapters.length - 1}
+                onClick={() => setT(moveChapter(t, ch, 1))}
+                aria-label="Kapitolu nižšie"
+              >
+                ↓ Kapitola
+              </button>
+              <label className="upload small">
+                Obrázok kapitoly
+                <input hidden type="file" accept="image/*" onChange={(e) => addSectionImage(ch, e.target.files)} />
+              </label>
+              <button
+                type="button"
+                className="danger small"
+                onClick={() => {
+                  if (!items.length || window.confirm(`Odstrániť kapitolu „${ch}“ aj s ${items.length} položkami?`)) setT(deleteChapter(t, ch));
+                }}
+              >
+                Odstrániť kapitolu
+              </button>
+            </div>
+            {images.length > 0 && (
+              <div className="chapterImages">
+                {images.map((x) => (
+                  <figure key={x.id}>
+                    <img src={x.dataUrl} alt={x.caption || x.name} />
+                    <input
+                      placeholder="Popis obrázka"
+                      value={x.caption || ''}
+                      onChange={(e) =>
+                        setT({ ...t, sectionImages: { ...t.sectionImages, [ch]: images.map((y) => (y.id === x.id ? { ...y, caption: e.target.value } : y)) } })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="danger small"
+                      onClick={() => setT({ ...t, sectionImages: { ...t.sectionImages, [ch]: images.filter((y) => y.id !== x.id) } })}
+                    >
+                      Odstrániť obrázok
+                    </button>
+                  </figure>
+                ))}
+              </div>
+            )}
+            {!items.length && <p className="emptySection">Kapitola je prázdna – pridajte bod, informačný blok alebo tabuľku.</p>}
+            {items.map((item, ii) =>
+              item.kind === 'field' ? (
+                fieldCard(item.field, ctlFor(ii, [item.field.id]))
+              ) : (
+                <TableGroupEditor
+                  key={item.rows[0].id}
+                  t={t}
+                  setT={setT}
+                  tableId={item.tableId}
+                  rows={item.rows}
+                  ctl={ctlFor(
+                    ii,
+                    item.rows.map((r) => r.id),
+                  )}
+                  addImage={addFieldImage}
+                  newRow={() => ({ ...newPoint(ch, 'table_row'), label: '', tableId: item.tableId, cells: {}, allowNA: item.rows[0].allowNA, required: item.rows[0].required, photoMode: item.rows[0].photoMode, minPhotos: item.rows[0].minPhotos })}
+                />
+              ),
+            )}
+            <div className="chapterAdd">
+              <span>Pridať do kapitoly:</span>
+              <button type="button" className="secondary small" onClick={() => setT(insertFields(t, ch, [newPoint(ch, 'ok_nok')]))}>
+                + Bod OK/NOK
+              </button>
+              <button type="button" className="secondary small" onClick={() => setT(insertFields(t, ch, [{ ...newPoint(ch, 'number'), rule: { kind: 'none' } }]))}>
+                + Meranie
+              </button>
+              <button type="button" className="secondary small" onClick={() => setT(insertFields(t, ch, [newPoint(ch, 'text')]))}>
+                + Iný typ bodu
+              </button>
+              <button type="button" className="secondary small" onClick={() => setT(insertFields(t, ch, [newPoint(ch, 'info')]))}>
+                + Informačný blok
+              </button>
+              <button type="button" className="secondary small" onClick={() => addTable(ch)}>
+                + Tabuľka
+              </button>
+            </div>
+          </details>
+        );
+      })}
+      <NewChapter
+        existing={chapters}
+        onAdd={(name) => setT(addChapter(t, name))}
+      />
       {preview && <TemplatePreview template={prepare()} groups={groups.data || []} close={() => setPreview(false)} />}
       <div className="sticky">
         <button type="button" className="secondary" onClick={() => n('/templates')}>
