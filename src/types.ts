@@ -110,6 +110,8 @@ export type Template = {
   sectionImages?: Record<string, ReferenceImage[]>;
   /** Tabuľky šablóny (stĺpce pre body typu „Riadok tabuľky“) */
   tables?: TableDef[];
+  /** Poradie kapitol (aj prázdnych) – body sú uložené v poradí kapitol */
+  sections?: string[];
   /** Pracovná skupina, ktorej protokol patrí */
   groupId?: string;
   updatedAt: string;
