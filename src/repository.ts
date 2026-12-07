@@ -745,6 +745,14 @@ export const userRepo = {
     const d = await ready();
     await write(setDoc(doc(d, 'users', user.id), stripUndefined({ ...user, updatedAt: now() })));
   },
+  /**
+   * Odstráni používateľa. Jeho meno zostáva v histórii protokolov a chýb (ukladá sa ako text),
+   * otvorené chyby pridelené tomuto používateľovi môže majster prideliť inému.
+   */
+  async remove(id: string) {
+    const d = await ready();
+    await write(writeBatch(d).delete(doc(d, 'users', id)).commit());
+  },
 };
 
 // ---------------------------------------------------------------- pracovné skupiny
