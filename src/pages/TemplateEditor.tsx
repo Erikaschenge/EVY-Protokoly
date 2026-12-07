@@ -421,6 +421,7 @@ function TableGroupEditor({
                 <th key={c.id}>{c.label}</th>
               ))}
               <th>Názov riadku v reportoch (nepovinný)</th>
+              {t.header.approval === 'points' && <th title="Kontrolný bod TK – kontrolór musí riadok potvrdiť">TK</th>}
               <th />
             </tr>
           </thead>
@@ -452,6 +453,16 @@ function TableGroupEditor({
                 <td>
                   <input value={r.label} placeholder="automaticky z hodnôt" onChange={(e) => patchRow(r.id, { label: e.target.value })} />
                 </td>
+                {t.header.approval === 'points' && (
+                  <td className="tkToggle">
+                    <input
+                      type="checkbox"
+                      aria-label="Kontrolný bod TK"
+                      checked={!!r.inspectionPoint}
+                      onChange={(e) => patchRow(r.id, { inspectionPoint: e.target.checked || undefined })}
+                    />
+                  </td>
+                )}
                 <td className="rowActions">
                   <button type="button" className="secondary small" disabled={ri === 0} onClick={() => setT(moveRow(t, r.id, -1))} aria-label="Riadok vyššie">
                     ↑

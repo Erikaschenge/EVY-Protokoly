@@ -60,7 +60,7 @@ function GenericTable({ fields, t, p, start }: { fields: FieldDef[]; t: Template
   );
 }
 
-function PrintTable({ table, rows, p }: { table: TableDef | undefined; rows: FieldDef[]; p: ProtocolInstance }) {
+function PrintTable({ table, rows, p, t }: { table: TableDef | undefined; rows: FieldDef[]; p: ProtocolInstance; t: Template }) {
   if (!table) return null;
   // Stĺpec OK/NOK je zároveň výsledkom riadku – samostatný stĺpec Výsledok sa pridá len ak taký stĺpec chýba.
   const hasVerdictColumn = table.columns.some((c) => c.kind === 'ok_nok');
@@ -94,7 +94,12 @@ function PrintTable({ table, rows, p }: { table: TableDef | undefined; rows: Fie
                 </td>
               ))}
               {!hasVerdictColumn && <td className="resultCell">{resultText(a)}</td>}
-              <td>{noteText(a)}</td>
+              <td>
+                {noteText(a)}
+                {t.header.approval === 'points' && f.inspectionPoint && (
+                  <small className="tkMark">{p.inspections?.[f.id] ? `TK ✓ ${p.inspections[f.id].by}` : 'TK – nepotvrdené'}</small>
+                )}
+              </td>
             </tr>
           );
         })}
@@ -270,7 +275,7 @@ export function PrintDocument({ s, p, groups, actions }: { s: Trainset; p: Proto
           lastSection = section;
           let body;
           if (g.kind === 'info') body = <InfoBlock title={g.field.label} text={g.field.help} />;
-          else if (g.kind === 'table') body = <PrintTable table={g.table} rows={g.rows} p={p} />;
+          else if (g.kind === 'table') body = <PrintTable table={g.table} rows={g.rows} p={p} t={t} />;
           else {
             body = <GenericTable fields={g.fields} t={t} p={p} start={counter} />;
             counter += g.fields.length;

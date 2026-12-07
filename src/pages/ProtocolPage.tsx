@@ -436,6 +436,11 @@ export function ProtocolPage() {
                   queued={queued}
                   light={setLight}
                   onError={(m) => action.setError(m)}
+                  inspection={(f) =>
+                    approval === 'points' && f.inspectionPoint
+                      ? { confirmed: p.inspections?.[f.id], canConfirm: canApprove, onToggle: (v) => void toggleInspection(f, v) }
+                      : undefined
+                  }
                 />
               );
             const f = block.field;
