@@ -30,7 +30,7 @@ export function Login() {
       if (pin && !/^\d{4,8}$/.test(pin)) throw new Error('PIN musí mať 4 až 8 číslic.');
       const stamp = now();
       const id = uid();
-      const admin: AppUser = { id, name: name.trim(), role: 'admin', active: true, createdAt: stamp, updatedAt: stamp };
+      const admin: AppUser = { id, name: name.trim(), role: 'admin', active: true, pinPrompted: true, createdAt: stamp, updatedAt: stamp };
       if (pin) admin.pinHash = await hashPin(id, pin);
       await userRepo.save(admin);
       signIn(admin);
