@@ -1,11 +1,33 @@
 # CHANGELOG
 
+## v0.9.0-alpha.1
+### Nové prvky protokolov
+- **Informačný blok** – pokyny a upozornenia (odrážky, tučné písmo) v protokole aj v tlači.
+- **Tabuľkový bod** – šablóna definuje tabuľky so stĺpcami (pevný text, obrázok/piktogram, číslo s jednotkou
+  a pravidlom, OK/NOK, stav 0/1 s významom, text); každý riadok je kontrolný bod. Na tablete tabuľka, na mobile
+  karta po riadkoch, v tlači tabuľka s rovnakými stĺpcami.
+- **Podpisy podľa vzoru protokolov:** Skúšku vykonal a vyhodnotil (s pracovnou skupinou) / Skúšku kontroloval /
+  Doklad kontroloval – meno, osobné číslo, dátum, podpis.
+- **Výberová kontrola:** v šablóne sa zadá percento (napr. 5 %). Protokol sa pri vytvorení náhodne vyberie, pracovník
+  vidí upozornenie, majster alebo kontrolór potvrdí kontrolu počas skúšky; bez nej nemožno protokol odovzdať.
+  Majstri a kontroróri ju vidia v Mojich úlohách.
+- **Osobné číslo** používateľa (správa používateľov, Nastavenia, hľadanie pri prihlásení, tlač).
+- Tlač: rad vozidla z vozidla protokolu, celkové vyhodnotenie, sekcie ako nadpisy.
+
+### Import
+- Nová predloha: hárky Pokyny, Polia, Tabuľky; všetky typy polí a pravidlá v rozbaľovacích zoznamoch;
+  nové stĺpce Pracovná skupina, Schválenie TK, Výberová kontrola %, Kontrolný bod TK, Tabuľka, Pevné hodnoty,
+  Číslo bodu, Textový predpis, Stav 0/1 (význam a očakávaný stav) a technické údaje.
+- Vzorom predlohy je protokol 660.8-808.P.01 Stierače, ostrekovače a ohrev čelného skla.
+
 ## v0.8.0-alpha.1
 ### Účet a PIN
+- Nová prihlasovacia obrazovka: naposledy prihlásení na zariadení, hľadanie podľa mena alebo skupiny, výber podľa funkcie a pracovnej skupiny; potvrdenie „Prihlásiť sa / Nie som to ja“.
 - Pri prvom prihlásení používateľa bez PIN-u aplikácia ponúkne jeho nastavenie (dá sa preskočiť, ponúkne sa len raz).
 - Nová stránka Nastavenia (kliknutím na svoje meno v hlavičke): nastavenie, zmena a zrušenie vlastného PIN-u.
 
 ### Oprávnenia
+- Stránka Používatelia je členená podľa roly (pracovníci a majstri ďalej podľa pracovných skupín) alebo podľa pracovnej skupiny; hľadanie, skrytie neaktívnych, „+ Pridať sem“ predvyplní rolu a skupinu.
 - Administrátor môže používateľa natrvalo odstrániť (nie seba ani posledného administrátora); meno zostáva v histórii.
 - Zakladanie, úprava a mazanie zákaziek a súprav patrí projektovému manažérovi a administrátorovi (pracovník TPV ich už nespravuje).
 

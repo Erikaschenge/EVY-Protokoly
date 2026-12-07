@@ -1,19 +1,17 @@
-# Zoznam súborov – v0.8.0-alpha.1 (zmeny oproti v0.7.0-alpha.1)
+# Zoznam súborov – v0.9.0-alpha.1 (zmeny oproti v0.8.0-alpha.3)
 
 ## Nové súbory
-- src/lib/readiness.ts, tasks.ts, taskStore.ts, workflow.test.ts
-- src/pages/Readiness.tsx, Tasks.tsx
+- src/components/RichText.tsx, src/components/TableBlock.tsx
+- src/lib/blocks.ts, src/lib/tables.test.ts
 
 ## Zmenené súbory
-- firestore.rules – kolekcia `workGroups`
-- package.json – verzia
-- CHANGELOG.md, README.md, FILE-MANIFEST.md
-- src/App.tsx, src/repository.ts, src/types.ts, src/styles.css
-- src/components/Field.tsx, src/components/Shell.tsx
-- src/lib/labels.ts, permissions.ts, protocolLogic.ts, reports.ts, reports.test.ts
-- src/services/reportExport.ts
-- src/pages/FindingsPage.tsx, PrintView.tsx, ProtocolPage.tsx, Reports.tsx, SetDetail.tsx,
-  TemplateEditor.tsx, Templates.tsx, Users.tsx
+- public/EVY-Predloha-importu-protokolu.xlsx – nová predloha (Pokyny, Polia, Tabuľky)
+- package.json – verzia; CHANGELOG.md, FILE-MANIFEST.md
+- src/types.ts, src/repository.ts, src/styles.css
+- src/components/Field.tsx
+- src/lib/permissions.ts, protocolImportParser.ts, protocolLogic.ts, tasks.ts
+- src/services/protocolImport.ts
+- src/pages/Login.tsx, PrintView.tsx, ProtocolPage.tsx, Settings.tsx, Tasks.tsx, TemplateEditor.tsx, Templates.tsx, Users.tsx
 
 ## Odstránené súbory
 - žiadne
