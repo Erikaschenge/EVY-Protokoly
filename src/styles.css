@@ -302,3 +302,4 @@ p.notice.previewNote{padding:10px 14px;cursor:pointer}
 .rowActions{white-space:nowrap;width:1%}
 .rowImage{display:inline-flex;align-items:center;gap:4px}
 .rowImage img{height:30px}
+.editorActions select.moveTo{width:auto;max-width:230px;padding:7px 10px}
