@@ -233,6 +233,22 @@ type ItemControls = {
   remove: () => void;
 };
 
+/** Presun bodu alebo tabuľky do inej kapitoly (zobrazí sa len pri viacerých kapitolách). */
+function MoveToChapter({ current, ctl }: { current: string; ctl: ItemControls }) {
+  const others = ctl.chapters.filter((c) => c !== current);
+  if (!others.length) return null;
+  return (
+    <select className="moveTo" value="" aria-label="Presunúť do inej kapitoly" onChange={(e) => e.target.value && ctl.moveTo(e.target.value)}>
+      <option value="">Presunúť do kapitoly…</option>
+      {others.map((c) => (
+        <option key={c} value={c}>
+          {c}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** Názov kapitoly – uloží sa po opustení poľa alebo Enter (počas písania sa kapitola nepremenúva). */
 function ChapterName({ name, onCommit }: { name: string; onCommit: (v: string) => boolean }) {
   const [draft, setDraft] = useState(name);
@@ -320,16 +336,6 @@ function TableGroupEditor({
           Nadpis tabuľky
           <input value={table.title} onChange={(e) => setTable({ title: e.target.value })} />
         </label>
-        <label>
-          Kapitola
-          <select value={first.section} onChange={(e) => ctl.moveTo(e.target.value)}>
-            {ctl.chapters.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        </label>
         <div className="editorActions">
           <button type="button" className="secondary" disabled={!ctl.up} onClick={ctl.up} aria-label="Tabuľku vyššie">
             ↑
@@ -337,6 +343,7 @@ function TableGroupEditor({
           <button type="button" className="secondary" disabled={!ctl.down} onClick={ctl.down} aria-label="Tabuľku nižšie">
             ↓
           </button>
+          <MoveToChapter current={first.section} ctl={ctl} />
           <button
             type="button"
             className="danger"
@@ -601,16 +608,6 @@ export function TemplateEditor() {
         <section className="editorCard" key={f.id}>
           <div className="editGrid">
             <label>
-              Kapitola
-              <select value={f.section} onChange={(e) => ctl.moveTo(e.target.value)}>
-                {ctl.chapters.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
               {f.type === 'info' ? 'Nadpis (nepovinný)' : f.type === 'table_row' ? 'Názov riadku (nepovinný)' : 'Názov bodu'}
               <input value={f.label} onChange={(e) => patch(f.id, { label: e.target.value })} />
             </label>
@@ -816,6 +813,7 @@ export function TemplateEditor() {
             <button type="button" className="secondary" disabled={!ctl.down} aria-label="Posunúť nižšie" onClick={ctl.down}>
               ↓
             </button>
+            <MoveToChapter current={f.section} ctl={ctl} />
             <label className="upload">
               Referenčný obrázok
               <input hidden type="file" accept="image/*" onChange={(e) => addFieldImage(f.id, e.target.files)} />
