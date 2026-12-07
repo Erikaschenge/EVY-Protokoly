@@ -49,16 +49,20 @@ function UserBadge() {
   const user = useSession();
   if (!user) return null;
   return (
-    <button
-      type="button"
-      className="workerBadge"
-      title="Odhlásiť sa"
-      onClick={() => {
-        if (window.confirm(`Odhlásiť používateľa ${user.name}?`)) signOut();
-      }}
-    >
-      {user.name} • {ROLE_LABEL[user.role]} • Odhlásiť
-    </button>
+    <span className="userBadge">
+      <Link to="/settings" className="workerBadge" title="Nastavenia účtu">
+        {user.name} • {ROLE_LABEL[user.role]}
+      </Link>
+      <button
+        type="button"
+        className="workerBadge"
+        onClick={() => {
+          if (window.confirm(`Odhlásiť používateľa ${user.name}?`)) signOut();
+        }}
+      >
+        Odhlásiť
+      </button>
+    </span>
   );
 }
 
