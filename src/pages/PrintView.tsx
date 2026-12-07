@@ -5,7 +5,8 @@ import { toBlocks } from '../lib/blocks';
 import { useAsync } from '../lib/hooks';
 import { cellText, columnHeader, displayValue, fieldsFor, isInputColumn, ruleText } from '../lib/protocolLogic';
 import { groupRepo, protocolRepo, trainsetRepo } from '../repository';
-import type { Answer, FieldDef, ProtocolInstance, Signature, TableDef, Template } from '../types';
+import type { ReactNode } from 'react';
+import type { Answer, FieldDef, ProtocolInstance, Signature, TableDef, Template, Trainset, WorkGroup } from '../types';
 
 const Uic = ({ value }: { value: string }) => (
   <div className="uicCells">
@@ -130,9 +131,29 @@ export function PrintView() {
   if (data.error) return <ErrorBox message={data.error} />;
   const [s, p, groups = []] = data.data || [];
   if (!s || !p) return <NotFound what="Protokol" />;
-  const t = p.templateSnapshot;
-  if (!t) return <Notice>Šablóna protokolu neexistuje, náhľad nemožno zostaviť.</Notice>;
+  if (!p.templateSnapshot) return <Notice>Šablóna protokolu neexistuje, náhľad nemožno zostaviť.</Notice>;
+  return (
+    <PrintDocument
+      s={s}
+      p={p}
+      groups={groups}
+      actions={
+        <>
+          <button type="button" className="secondary" onClick={() => n(`/sets/${s.id}/protocol/${p.id}`)}>
+            Späť na protokol
+          </button>
+          <button type="button" onClick={() => window.print()}>
+            Vytlačiť / Uložiť PDF
+          </button>
+        </>
+      }
+    />
+  );
+}
 
+/** Tlačový výstup protokolu (používa ho tlač aj náhľad v editore šablóny). */
+export function PrintDocument({ s, p, groups, actions }: { s: Trainset; p: ProtocolInstance; groups: WorkGroup[]; actions?: ReactNode }) {
+  const t = p.templateSnapshot!;
   const vehicles = p.vehicleId ? s.vehicles.filter((v) => v.id === p.vehicleId) : s.vehicles;
   const vehicleType = p.vehicleId
     ? vehicles[0]?.vehicleType || ''
@@ -311,14 +332,7 @@ export function PrintView() {
         </section>
       )}
 
-      <div className="printActions">
-        <button type="button" className="secondary" onClick={() => n(`/sets/${s.id}/protocol/${p.id}`)}>
-          Späť na protokol
-        </button>
-        <button type="button" onClick={() => window.print()}>
-          Vytlačiť / Uložiť PDF
-        </button>
-      </div>
+      {actions && <div className="printActions">{actions}</div>}
     </div>
   );
 }

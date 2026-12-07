@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Shell } from '../components/Shell';
+import { TemplatePreview } from '../components/TemplatePreview';
 import { ErrorBox, Notice, NotFound } from '../components/ui';
 import { useAction, useAsync } from '../lib/hooks';
 import { now, uid } from '../lib/ids';
@@ -353,6 +354,7 @@ export function TemplateEditor() {
   const [t, setT] = useState<Template>();
   const action = useAction();
   const groups = useAsync(() => groupRepo.list(), []);
+  const [preview, setPreview] = useState(false);
   useEffect(() => {
     if (loaded.data) setT(loaded.data);
   }, [loaded.data]);
@@ -420,17 +422,20 @@ export function TemplateEditor() {
       allowNA: type === 'ok_nok' ? (f.allowNA ?? true) : f.allowNA,
     });
 
+  /** Šablóna tak, ako sa uloží (doplnené vozidlá a rozsah bodov podľa príslušnosti). */
+  const prepare = (): Template => ({
+    ...t,
+    header: {
+      ...t.header,
+      subjectType: unit ? 'vehicle_unit' : 'single_vehicle',
+      vehicleSlots: unit ? slots : [singleVehicleSlot(t.vehicleSeries === 'ALL' || !t.vehicleSeries ? 'Vozidlo' : t.vehicleSeries)],
+    },
+    fields: t.fields.map((f) => ({ ...f, scope: unit ? f.scope : 'inspection' })),
+  });
+
   const save = () =>
     action.run(async () => {
-      const prepared: Template = {
-        ...t,
-        header: {
-          ...t.header,
-          subjectType: unit ? 'vehicle_unit' : 'single_vehicle',
-          vehicleSlots: unit ? slots : [singleVehicleSlot(t.vehicleSeries === 'ALL' || !t.vehicleSeries ? 'Vozidlo' : t.vehicleSeries)],
-        },
-        fields: t.fields.map((f) => ({ ...f, scope: unit ? f.scope : 'inspection' })),
-      };
+      const prepared = prepare();
       const user = requirePermission('template.manage');
       const problems = validateTemplate(prepared);
       if (problems.length) throw new Error(problems.slice(0, 10).join('\n') + (problems.length > 10 ? `\n… a ďalších ${problems.length - 10}.` : ''));
@@ -447,6 +452,11 @@ export function TemplateEditor() {
         </Notice>
       )}
       <ErrorBox message={action.error} onClose={() => action.setError('')} />
+      <div className="toolbar previewToolbar">
+        <button type="button" className="secondary" onClick={() => setPreview(true)}>
+          Náhľad protokolu
+        </button>
+      </div>
       {t.updatedBy && (
         <p className="subjectLine">
           Naposledy upravil {t.updatedBy}, {new Date(t.updatedAt).toLocaleString('sk-SK')}
@@ -877,9 +887,13 @@ export function TemplateEditor() {
           + Pridať bod
         </button>
       </div>
+      {preview && <TemplatePreview template={prepare()} groups={groups.data || []} close={() => setPreview(false)} />}
       <div className="sticky">
         <button type="button" className="secondary" onClick={() => n('/templates')}>
           Zrušiť
+        </button>
+        <button type="button" className="secondary" onClick={() => setPreview(true)}>
+          Náhľad protokolu
         </button>
         <button type="button" onClick={save} disabled={action.busy}>
           {action.busy ? 'Ukladám…' : 'Uložiť šablónu'}
