@@ -200,6 +200,57 @@ function GroupsSection({ groups, reload }: { groups: WorkGroup[]; reload: () => 
   );
 }
 
+/** Roly, pri ktorých sa zoznam ďalej delí podľa pracovných skupín */
+const GROUPED_ROLES: Role[] = ['worker', 'foreman'];
+const ROLE_PLURAL: Record<Role, string> = {
+  worker: 'Pracovníci',
+  foreman: 'Majstri',
+  head_foreman: 'Hlavní majstri',
+  inspector: 'Kontrolóri TK',
+  project_manager: 'Projektoví manažéri',
+  tpv: 'Pracovníci TPV',
+  admin: 'Administrátori',
+};
+const NO_GROUP = '__none__';
+
+type Section = { key: string; title: string; users: AppUser[]; addRole?: Role; addGroup?: string; sub?: Section[] };
+
+const byName = (a: AppUser, b: AppUser) => a.name.localeCompare(b.name, 'sk');
+const byRoleThenName = (a: AppUser, b: AppUser) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || byName(a, b);
+
+function groupSections(users: AppUser[], groups: WorkGroup[], role: Role | undefined, keyPrefix: string): Section[] {
+  const out: Section[] = groups
+    .filter((g) => g.active || users.some((u) => u.groupIds?.includes(g.id)))
+    .map((g) => ({
+      key: `${keyPrefix}-${g.id}`,
+      title: g.name + (g.active ? '' : ' (neaktívna skupina)'),
+      users: users.filter((u) => u.groupIds?.includes(g.id)),
+      addRole: role,
+      addGroup: g.id,
+    }));
+  out.push({
+    key: `${keyPrefix}-${NO_GROUP}`,
+    title: 'Bez pracovnej skupiny',
+    users: users.filter((u) => !u.groupIds?.length || !u.groupIds.some((id) => groups.some((g) => g.id === id))),
+    addRole: role,
+  });
+  return out;
+}
+
+function buildSections(users: AppUser[], groups: WorkGroup[], view: 'role' | 'group'): Section[] {
+  if (view === 'group') return groupSections([...users].sort(byRoleThenName), groups, undefined, 'g');
+  return ROLES.map((r) => {
+    const members = users.filter((u) => u.role === r).sort(byName);
+    return {
+      key: r,
+      title: ROLE_PLURAL[r],
+      users: members,
+      addRole: r,
+      sub: GROUPED_ROLES.includes(r) && groups.length ? groupSections(members, groups, r, r) : undefined,
+    };
+  });
+}
+
 function UsersContent() {
   const me = useSession();
   const users = useAsync(() => userRepo.list(), []);
@@ -211,6 +262,15 @@ function UsersContent() {
   const [role, setRole] = useState<Role>('worker');
   const [pin, setPin] = useState('');
   const list = users.data || [];
+  const [view, setView] = useState<'role' | 'group'>(() => {
+    try {
+      return localStorage.getItem('evy_users_view') === 'group' ? 'group' : 'role';
+    } catch {
+      return 'role';
+    }
+  });
+  const [query, setQuery] = useState('');
+  const [showInactive, setShowInactive] = useState(true);
   const activeAdmins = list.filter((u) => u.active && u.role === 'admin');
 
   /** pin: string = nastaviť nový, null = zrušiť, undefined = nemeniť */
@@ -269,6 +329,55 @@ function UsersContent() {
       users.reload();
     });
 
+  const changeView = (v: 'role' | 'group') => {
+    setView(v);
+    try {
+      localStorage.setItem('evy_users_view', v);
+    } catch {
+      /* bez úložiska sa voľba nepamätá */
+    }
+  };
+  const prepareAdd = (r?: Role, groupId?: string) => {
+    if (r) setRole(r);
+    setNewGroups(groupId ? [groupId] : []);
+    document.getElementById('addUser')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.setTimeout(() => document.getElementById('addUserName')?.focus(), 300);
+  };
+  const visible = list.filter((u) => (showInactive || u.active) && u.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const filtering = query.trim() !== '';
+  const sections = buildSections(visible, groups, view);
+  const row = (u: AppUser, sectionKey: string) => (
+    <UserRow
+      key={`${sectionKey}-${u.id}-${u.updatedAt}`}
+      user={u}
+      groups={groups}
+      onSave={save}
+      onRemove={remove}
+      canDeactivate={!(u.role === 'admin' && activeAdmins.length <= 1)}
+      canRemove={u.id !== me?.id && !(u.role === 'admin' && u.active && activeAdmins.length <= 1)}
+    />
+  );
+  const sectionHead = (sec: Section, level: 'h3' | 'h4') => {
+    const H = level;
+    return (
+      <summary className="userSectionHead">
+        <H>
+          {sec.title} <span className="count">({sec.users.length})</span>
+        </H>
+        <button
+          type="button"
+          className="secondary small"
+          onClick={(e) => {
+            e.preventDefault();
+            prepareAdd(sec.addRole, sec.addGroup);
+          }}
+        >
+          + Pridať sem
+        </button>
+      </summary>
+    );
+  };
+
   return (
     <Shell title="Používatelia a roly">
       <Notice>
@@ -276,12 +385,12 @@ function UsersContent() {
         bezpečnostné heslo. Na firemnom serveri ho nahradí firemné prihlásenie.
       </Notice>
       <ErrorBox message={action.error || users.error} onClose={() => action.setError('')} />
-      <section className="editorCard">
+      <section className="editorCard" id="addUser">
         <h2>Pridať používateľa</h2>
         <div className="userRow">
           <label>
             Meno a priezvisko
-            <input value={name} onChange={(e) => setName(e.target.value)} />
+            <input id="addUserName" value={name} onChange={(e) => setName(e.target.value)} />
           </label>
           <label>
             Rola
@@ -307,18 +416,43 @@ function UsersContent() {
       </section>
       <GroupsSection groups={groups} reload={groupsData.reload} />
       <h2>Používatelia ({list.length})</h2>
+      <div className="userToolbar">
+        <div className="protocolTabs">
+          <button type="button" className={view === 'role' ? 'active' : ''} onClick={() => changeView('role')}>
+            Podľa roly
+          </button>
+          <button type="button" className={view === 'group' ? 'active' : ''} onClick={() => changeView('group')}>
+            Podľa pracovnej skupiny
+          </button>
+        </div>
+        <input aria-label="Hľadať používateľa" placeholder="Hľadať meno…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <label className="check">
+          <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+          Zobraziť neaktívnych
+        </label>
+      </div>
+      {view === 'group' && !groups.length && <Notice>Zatiaľ nie sú založené žiadne pracovné skupiny – založíte ich vyššie.</Notice>}
       {users.loading && <Notice>Načítavam…</Notice>}
-      {list.map((u) => (
-        <UserRow
-          key={`${u.id}-${u.updatedAt}`}
-          user={u}
-          groups={groups}
-          onSave={save}
-          onRemove={remove}
-          canDeactivate={!(u.role === 'admin' && activeAdmins.length <= 1)}
-          canRemove={u.id !== me?.id && !(u.role === 'admin' && u.active && activeAdmins.length <= 1)}
-        />
-      ))}
+      {sections
+        .filter((sec) => !filtering || sec.users.length)
+        .map((sec) => (
+          <details key={sec.key} className="userSection" open={sec.users.length > 0 || undefined}>
+            {sectionHead(sec, 'h3')}
+            {sec.sub
+              ? sec.sub
+                  .filter((sub) => sub.users.length || !filtering)
+                  .map((sub) => (
+                    <details key={sub.key} className="userSection sub" open={sub.users.length > 0 || undefined}>
+                      {sectionHead(sub, 'h4')}
+                      {sub.users.map((u) => row(u, sub.key))}
+                      {!sub.users.length && <small className="emptySection">Nikto</small>}
+                    </details>
+                  ))
+              : sec.users.map((u) => row(u, sec.key))}
+            {!sec.sub && !sec.users.length && <small className="emptySection">Nikto</small>}
+          </details>
+        ))}
+      {filtering && !visible.length && <div className="empty">Žiadny používateľ nezodpovedá hľadaniu.</div>}
       <PermissionMatrix />
     </Shell>
   );
