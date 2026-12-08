@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { cellResult, columnHeader, formatNumber, isInputColumn, parseDecimal, requiredPhotos, ruleTextFor, tableRowResult } from '../lib/protocolLogic';
+import { cellResult, columnHeader, formatNumber, isInfoTable, isInputColumn, isRecordTable, isRequiredColumn, parseDecimal, requiredPhotos, ruleTextFor, tableRowResult } from '../lib/protocolLogic';
 import type { Answer, FieldDef, TableColumn, TableDef } from '../types';
 import { Seg, type InspectionProps } from './Field';
 import { PhotoButton, PhotoStrip, type QueuedPhoto } from './Photos';
@@ -72,6 +72,16 @@ function InputCell({
         />
       );
     }
+    case 'date':
+      return (
+        <input
+          type="date"
+          aria-label={c.label}
+          value={typeof value === 'string' ? value : ''}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
+        />
+      );
     default:
       return (
         <DebouncedText
@@ -114,19 +124,54 @@ export function TableBlock({
   if (!table) return <div className="error">Tabuľka tohto bodu chýba v šablóne.</div>;
   const columns = table.columns;
   const anyNA = rows.some((r) => r.allowNA);
+  if (isInfoTable(table))
+    return (
+      <section className="tableBlock">
+        <h3>{table.title}</h3>
+        <table className="checkTable infoTable">
+          <thead>
+            <tr>
+              {columns.map((c) => (
+                <th key={c.id}>{columnHeader(c)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((f) => (
+              <tr key={f.id} id={`field-${f.id}`}>
+                {columns.map((c) => (
+                  <td key={c.id} data-label={columnHeader(c)} className="fixedCell">
+                    {c.kind === 'image' && f.referenceImages?.[0] ? (
+                      <img className="pictogram" src={f.referenceImages[0].dataUrl} alt={c.label} onClick={() => light(f.referenceImages![0].dataUrl)} />
+                    ) : (
+                      f.cells?.[c.id] || ''
+                    )}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    );
+  // Evidenčná tabuľka (nič sa nevyhodnocuje): stĺpec Výsledok len ak je potrebný na N/A alebo kontrolný bod TK.
+  const record = isRecordTable(table);
+  const showResult = !record || anyNA || rows.some((f) => !!inspection?.(f));
+  const requiredMark = (c: TableColumn) => record && isRequiredColumn(c, table) && rows.some((r) => r.required);
   return (
     <section className="tableBlock">
       <h3>{table.title}</h3>
-      <table className="checkTable">
+      <table className={`checkTable${record ? ' recordTable' : ''}`}>
         <thead>
           <tr>
             {columns.map((c) => (
               <th key={c.id}>
                 {columnHeader(c)}
+                {requiredMark(c) && <span className="requiredMark"> *</span>}
                 {c.kind === 'number' && ruleTextFor(c.rule, c.unit) && <small className="colRule">{ruleTextFor(c.rule, c.unit)}</small>}
               </th>
             ))}
-            <th>Výsledok</th>
+            {showResult && <th>{record ? 'Stav' : 'Výsledok'}</th>}
             <th>Foto</th>
           </tr>
         </thead>
@@ -159,8 +204,10 @@ export function TableBlock({
                     {isInputColumn(c) && (isNA ? <span className="naText">N/A</span> : <InputCell c={c} value={cells[c.id]} disabled={locked} onChange={(v) => setCell(c, v)} />)}
                   </td>
                 ))}
-                <td data-label="Výsledok" className="resultCell">
-                  {a?.result ? <span className={`badge ${a.result.toLowerCase()}`}>{isNA ? 'N/A' : a.result}</span> : f.required ? <span className="requiredMark">*</span> : ''}
+                {showResult && (
+                <td data-label={record ? 'Stav' : 'Výsledok'} className="resultCell">
+                  {a?.result ? <span className={`badge ${a.result.toLowerCase()}`}>{isNA ? 'N/A' : a.result}</span> : f.required && !record ? <span className="requiredMark">*</span> : ''}
+                  {a?.updatedBy && <small className="whoFilled" title={a.updatedBy}>{a.updatedByPn || a.updatedBy}</small>}
                   {tk && (
                     <div className={`tkCell${tk.confirmed ? ' done' : ''}`}>
                       <span className={`badge tk${tk.confirmed ? ' done' : ''}`} title={tk.confirmed ? `Potvrdil ${tk.confirmed.by}, ${new Date(tk.confirmed.at).toLocaleString('sk-SK')}` : 'Kontrolný bod TK – čaká na potvrdenie'}>
@@ -184,14 +231,16 @@ export function TableBlock({
                     </button>
                   )}
                 </td>
+                )}
                 <td data-label="Foto" className={need > photos.length ? 'photoNeeded' : ''}>
+                  {!showResult && a?.updatedBy && <small className="whoFilled" title={a.updatedBy}>{a.updatedByPn || a.updatedBy}</small>}
                   {!locked && <PhotoButton label="+" required={need > 0} onPhotos={(b) => addPhotos(f, b)} onError={onError} />}
                   {(photos.length > 0 || q.length > 0) && <small>{photos.length + q.length}</small>}
                 </td>
               </tr>,
               (a?.result === 'NOK' || photos.length > 0 || q.length > 0 || need > photos.length) && (
                 <tr key={`${f.id}-detail`} className="rowDetail">
-                  <td colSpan={columns.length + 2}>
+                  <td colSpan={columns.length + (showResult ? 2 : 1)}>
                     {a?.result === 'NOK' && (
                       <DebouncedText
                         ariaLabel={`Popis nezhody – ${f.label}`}

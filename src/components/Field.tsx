@@ -153,7 +153,14 @@ export function Field({
         </b>
         <span className="fieldBadges">
           {inspection && <span className={`badge tk${inspection.confirmed ? ' done' : ''}`}>Kontrolný bod TK</span>}
+          {f.profession && <span className="badge prof" title="Kód profesie">{f.profession}</span>}
           {a?.result && <span className={`badge ${a.result.toLowerCase()}`}>{a.result === 'NA' ? 'N/A' : a.result}</span>}
+          {a?.updatedBy && (
+            <span className="whoFilled" title={`Vyplnil ${a.updatedBy}${a.updatedAt ? `, ${new Date(a.updatedAt).toLocaleString('sk-SK')}` : ''}`}>
+              {a.updatedByPn ? `${a.updatedByPn} · ` : ''}
+              {a.updatedBy}
+            </span>
+          )}
         </span>
       </div>
       {meta && <small className="fieldMeta">{meta}</small>}
