@@ -8,7 +8,9 @@ import { inMyGroups } from '../lib/permissions';
 import { readiness } from '../lib/readiness';
 import { requirePermission, useCan, useSession } from '../lib/session';
 import { ReadinessPanel } from './Readiness';
-import { findingRepo, newProtocol, protocolRepo, templateRepo, trainsetRepo } from '../repository';
+import { categoryRepo, DEFAULT_CATEGORIES, findingRepo, newProtocol, protocolRepo, templateRepo, trainsetRepo } from '../repository';
+import { AssignDialog } from '../components/AssignDialog';
+import { nokBlocks } from '../lib/protocolLogic';
 import type { ProtocolSummary, Template, Trainset, TrainsetMeta, VehicleIdentity } from '../types';
 import { SetProgress } from './Dashboard';
 import { validateSet } from './NewSet';
@@ -21,43 +23,79 @@ function templatesFor(ts: Template[], vehicle: VehicleIdentity | undefined) {
   );
 }
 
+/** Protokoly vozidla zoskupené podľa kategórie (druhu). */
 function ProtocolList({
   items,
+  categories,
   open,
   remove,
   canRemove,
+  selected,
+  toggle,
 }: {
   items: ProtocolSummary[];
+  categories: string[];
   open: (p: ProtocolSummary) => void;
   remove: (p: ProtocolSummary) => void;
   canRemove: boolean;
+  /** Výber na hromadné pridelenie (len pre majstra) */
+  selected?: Set<string>;
+  toggle?: (p: ProtocolSummary) => void;
 }) {
+  const typeOf = (p: ProtocolSummary) => p.protocolType || 'Vstupný';
+  const present = [...new Set(items.map(typeOf))].sort((a, b) => {
+    const ia = categories.indexOf(a);
+    const ib = categories.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b, 'sk');
+  });
+  const row = (p: ProtocolSummary) =>
+    p.templateMissing ? (
+      <div className="orphanProtocol" key={p.id}>
+        <div>
+          <strong>Neznáma šablóna</strong>
+          <small>Protokol bol vytvorený zo šablóny, ktorá už neexistuje, a nedá sa vyplniť. Odkaz možno bezpečne odobrať.</small>
+        </div>
+        {canRemove && (
+          <button className="danger" type="button" onClick={() => remove(p)}>
+            Odstrániť zo súpravy
+          </button>
+        )}
+      </div>
+    ) : (
+      <div className={`protocolRow${p.repeatedBy ? ' replaced' : ''}`} key={p.id}>
+        {toggle && (
+          <input
+            type="checkbox"
+            aria-label={`Vybrať ${p.templateName} na pridelenie`}
+            checked={!!selected?.has(p.id)}
+            disabled={p.status === 'closed' || p.status === 'review'}
+            onChange={() => toggle(p)}
+          />
+        )}
+        <button type="button" onClick={() => open(p)}>
+          <span>
+            {p.templateName}
+            {p.protocolNumber && <small> • č. {p.protocolNumber}</small>}
+            {p.nok > 0 && <small className="warn"> • {p.nok} NOK</small>}
+            {p.repeatOf && <small> • opakovaná skúška</small>}
+            {p.repeatedBy && <small> • nahradený opakovanou skúškou</small>}
+            {nokBlocks(p) && p.status === 'closed' && <small className="warn"> • treba zopakovať</small>}
+            <small className="assignees">
+              {p.assignees?.length ? `👤 ${p.assignees.map((a) => a.name).join(', ')}` : p.status !== 'closed' ? 'nepridelený' : ''}
+            </small>
+          </span>
+          <Status value={p.status} />
+        </button>
+      </div>
+    );
   return (
     <div className="protocolList">
-      {items.map((p) =>
-        p.templateMissing ? (
-          <div className="orphanProtocol" key={p.id}>
-            <div>
-              <strong>Neznáma šablóna</strong>
-              <small>Protokol bol vytvorený zo šablóny, ktorá už neexistuje, a nedá sa vyplniť. Odkaz možno bezpečne odobrať.</small>
-            </div>
-            {canRemove && (
-              <button className="danger" type="button" onClick={() => remove(p)}>
-                Odstrániť zo súpravy
-              </button>
-            )}
-          </div>
-        ) : (
-          <button type="button" key={p.id} onClick={() => open(p)}>
-            <span>
-              {p.templateName}
-              {p.protocolNumber && <small> • č. {p.protocolNumber}</small>}
-              {p.nok > 0 && <small className="warn"> • {p.nok} NOK</small>}
-            </span>
-            <Status value={p.status} />
-          </button>
-        ),
-      )}
+      {present.map((cat) => (
+        <div key={cat} className="protocolGroup">
+          {present.length > 1 || cat !== 'Vstupný' ? <h4>{cat}</h4> : null}
+          {items.filter((p) => typeOf(p) === cat).map(row)}
+        </div>
+      ))}
       {!items.length && <small>Žiadne protokoly</small>}
     </div>
   );
@@ -83,6 +121,10 @@ export function SetDetail() {
   const action = useAction();
   const [vehicleId, setVehicleId] = useState('unit');
   const [templateId, setTemplateId] = useState('');
+  const [category, setCategory] = useState('');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [assigning, setAssigning] = useState<ProtocolSummary[]>();
+  const cats = useAsync(() => categoryRepo.list(), []);
   const [draft, setDraft] = useState<TrainsetMeta>();
   const can = useCan();
   const me = useSession();
@@ -114,14 +156,48 @@ export function SetDetail() {
 
   const active = (templates.data || []).filter((x) => x.status === 'active');
   const selectedVehicle = vehicleId === 'unit' ? undefined : s.vehicles.find((v) => v.id === vehicleId);
-  const available = templatesFor(active, selectedVehicle);
-  const selectedTemplate = available.find((t) => t.id === templateId) || available[0];
   const allProtocols = Object.values(s.protocolIndex).sort((a, b) => a.order - b.order);
-  const index = allProtocols.filter((p) => inMyGroups(me, p.groupId));
+  const categories = cats.data || DEFAULT_CATEGORIES;
+  const currentCategory = categories.find((c) => c.name === category) || categories[0];
+  const forSubject = templatesFor(active, selectedVehicle).filter(
+    (t) => !t.categories?.length || t.categories.includes(currentCategory.name),
+  );
+  // Šablóna, ktorá je už k vozidlu (alebo jednotke) v tejto kategórii pridelená, sa druhýkrát pridať nedá.
+  const assigned = (t: Template) => {
+    const vid = t.header.subjectType === 'vehicle_unit' ? undefined : selectedVehicle?.id;
+    return allProtocols.some(
+      (p) => p.templateId === t.id && (p.vehicleId || '') === (vid || '') && (p.protocolType || 'Vstupný') === currentCategory.name,
+    );
+  };
+  const available = forSubject.filter((t) => !assigned(t));
+  const selectedTemplate = available.find((t) => t.id === templateId) || available[0];
+  const index = allProtocols.filter((p) => inMyGroups(me, p.groupIds || p.groupId));
   const hiddenCount = allProtocols.length - index.length;
   const byVehicle = (vid: string) => index.filter((p) => p.vehicleId === vid);
   const unit = index.filter((p) => !p.vehicleId || !s.vehicles.some((v) => v.id === p.vehicleId));
   const openProtocol = (p: ProtocolSummary) => n(`/sets/${s.id}/protocol/${p.id}`);
+  const canAssign = can('protocol.assign');
+  const labelOf = (p: ProtocolSummary) => {
+    const v = s.vehicles.find((x) => x.id === p.vehicleId);
+    return `${v ? v.roleCode || v.label : 'Jednotka'} – ${p.templateCode} ${p.templateName}`;
+  };
+  const listProps = {
+    categories: categories.map((c) => c.name),
+    open: openProtocol,
+    remove: (p: ProtocolSummary) => removeOrphan(p),
+    canRemove: can('protocol.delete'),
+    selected: canAssign ? selected : undefined,
+    toggle: canAssign
+      ? (p: ProtocolSummary) =>
+          setSelected((x) => {
+            const next = new Set(x);
+            if (next.has(p.id)) next.delete(p.id);
+            else next.add(p.id);
+            return next;
+          })
+      : undefined,
+  };
+  const chosen = index.filter((p) => selected.has(p.id));
 
   const addProtocol = () =>
     action.run(async () => {
@@ -129,8 +205,18 @@ export function SetDetail() {
       if (!selectedTemplate) throw new Error('Pre vybraný predmet nie je dostupná aktívna šablóna.');
       const vid = selectedTemplate.header.subjectType === 'vehicle_unit' ? undefined : selectedVehicle?.id;
       if (selectedTemplate.header.subjectType === 'single_vehicle' && !vid) throw new Error('Vyberte vozidlo.');
+      // Kontrola aj proti aktuálnemu stavu na serveri (dvaja používatelia naraz).
+      const fresh = await trainsetRepo.get(s.id);
+      const dup = Object.values(fresh?.protocolIndex || {}).some(
+        (p) => p.templateId === selectedTemplate.id && (p.vehicleId || '') === (vid || '') && (p.protocolType || 'Vstupný') === currentCategory.name,
+      );
+      if (dup) {
+        set.reload();
+        throw new Error(`Protokol ${selectedTemplate.code} (${currentCategory.name}) je už k tomuto predmetu pridelený.`);
+      }
       const order = Math.max(0, ...allProtocols.map((p) => p.order)) + 1;
-      await protocolRepo.add(s.id, [newProtocol(s.id, selectedTemplate, vid, order, user.name)]);
+      await protocolRepo.add(s.id, [newProtocol(s.id, selectedTemplate, vid, order, user.name, { category: currentCategory })]);
+      setTemplateId('');
       set.reload();
     });
 
@@ -302,12 +388,34 @@ export function SetDetail() {
             ))}
           </select>
           <select
+            aria-label="Kategória"
+            value={currentCategory.name}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              setTemplateId('');
+            }}
+          >
+            {categories.map((c) => (
+              <option value={c.name} key={c.name}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <select
             aria-label="Šablóna"
             value={selectedTemplate?.id || ''}
             onChange={(e) => setTemplateId(e.target.value)}
             disabled={!available.length}
           >
-            {!available.length && <option value="">{templates.loading ? 'Načítavam šablóny…' : 'Žiadna vhodná aktívna šablóna'}</option>}
+            {!available.length && (
+              <option value="">
+                {templates.loading
+                  ? 'Načítavam šablóny…'
+                  : forSubject.length
+                    ? 'Všetky protokoly tejto kategórie sú už pridelené'
+                    : 'Žiadna vhodná aktívna šablóna'}
+              </option>
+            )}
             {available.map((t) => (
               <option value={t.id} key={t.id}>
                 {t.code} – {t.name}
@@ -321,6 +429,25 @@ export function SetDetail() {
       )}
 
       {showReadiness && !draft && findings.data && <ReadinessPanel set={s} state={readiness(s, findings.data)} />}
+      {canAssign && !draft && (
+        <div className="assignBar">
+          <span>
+            {chosen.length
+              ? `Vybrané protokoly: ${chosen.length}`
+              : 'Protokoly na pridelenie pracovníkom označte zaškrtnutím (číslo protokolu a hlásenia sa zadá pri pridelení).'}
+          </span>
+          {chosen.length > 0 && (
+            <>
+              <button type="button" className="secondary small" onClick={() => setSelected(new Set())}>
+                Zrušiť výber
+              </button>
+              <button type="button" onClick={() => setAssigning(chosen)}>
+                Prideliť vybrané ({chosen.length})
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {hiddenCount > 0 && <Notice>Zobrazené sú protokoly vašej pracovnej skupiny. Ďalších {hiddenCount} protokolov patrí iným skupinám.</Notice>}
       <h2>Vozidlá súpravy</h2>
       <div className="vehicleGrid detail">
@@ -377,7 +504,7 @@ export function SetDetail() {
                 <p>
                   UIC: <b>{v.uic}</b>
                 </p>
-                <ProtocolList items={byVehicle(v.id)} open={openProtocol} remove={removeOrphan} canRemove={can('protocol.delete')} />
+                <ProtocolList items={byVehicle(v.id)} {...listProps} />
               </>
             )}
           </section>
@@ -385,7 +512,20 @@ export function SetDetail() {
       </div>
       {draft && <Notice>Nové alebo upravené vozidlá sa uložia až tlačidlom „Uložiť zmeny“.</Notice>}
       <h2>Protokoly celej jednotky</h2>
-      <ProtocolList items={unit} open={openProtocol} remove={removeOrphan} canRemove={can('protocol.delete')} />
+      <ProtocolList items={unit} {...listProps} />
+      {assigning && (
+        <AssignDialog
+          trainsetId={s.id}
+          protocols={assigning}
+          label={labelOf}
+          close={() => setAssigning(undefined)}
+          done={() => {
+            setAssigning(undefined);
+            setSelected(new Set());
+            set.reload();
+          }}
+        />
+      )}
     </Shell>
   );
 }

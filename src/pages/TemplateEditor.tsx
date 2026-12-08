@@ -6,7 +6,7 @@ import { ErrorBox, Notice, NotFound } from '../components/ui';
 import { useAction, useAsync } from '../lib/hooks';
 import { now, uid } from '../lib/ids';
 import { compressToDataUrl } from '../lib/images';
-import { DEFAULT_NDT_METHODS, formatNumber, parseDecimal, ruleText, validateTemplate } from '../lib/protocolLogic';
+import { DEFAULT_NDT_METHODS, formatNumber, isInfoTable, isRecordTable, parseDecimal, ruleText, validateTemplate } from '../lib/protocolLogic';
 import { defaultUnitSlots, singleVehicleSlot } from '../lib/templateDefaults';
 import {
   addChapter,
@@ -25,7 +25,7 @@ import {
 } from '../lib/chapters';
 import { APPROVAL_LABEL } from '../lib/labels';
 import { requirePermission } from '../lib/session';
-import { groupRepo, templateRepo } from '../repository';
+import { categoryRepo, DEFAULT_CATEGORIES, groupRepo, templateRepo } from '../repository';
 import type {
   ApprovalMode,
   EvalRule,
@@ -55,13 +55,23 @@ const TYPE_LABEL: Record<FieldType, string> = {
   table_row: 'Riadok tabuľky',
   info: 'Informačný blok (pokyny, upozornenia)',
 };
+const COLUMN_KIND_SHORT: Record<TableColumnKind, string> = {
+  fixed: 'pevný',
+  image: 'obrázok',
+  number: 'číslo',
+  ok_nok: 'OK/NOK',
+  binary: '0/1',
+  text: 'text',
+  date: 'dátum',
+};
 const COLUMN_KIND_LABEL: Record<TableColumnKind, string> = {
   fixed: 'Pevný text (zo šablóny)',
   image: 'Obrázok / piktogram',
   number: 'Číslo (meranie)',
   ok_nok: 'OK / NOK (vyhovuje)',
   binary: 'Stav 0/1 (napr. svieti/nesvieti)',
-  text: 'Text',
+  text: 'Text (napr. výrobné číslo)',
+  date: 'Dátum',
 };
 const RULE_LABEL: [RuleKind, string][] = [
   ['none', 'Bez automatického vyhodnotenia'],
@@ -250,6 +260,29 @@ function MoveToChapter({ current, ctl }: { current: string; ctl: ItemControls })
 }
 
 /** Názov kapitoly – uloží sa po opustení poľa alebo Enter (počas písania sa kapitola nepremenúva). */
+/** Kód profesie kapitoly: spoločný kód všetkých bodov kapitoly; „zmiešané“, ak sa líšia. */
+function chapterProfession(t: Template, ch: string): string {
+  const codes = [...new Set(t.fields.filter((f) => f.section === ch).map((f) => f.profession || ''))];
+  return codes.length === 1 ? codes[0] : codes.length > 1 ? 'zmiešané' : '';
+}
+
+function ChapterProfession({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  return (
+    <label className="inlineLabel" title="Pracovník s týmto kódom profesie uvidí prednostne body tejto kapitoly">
+      Profesia
+      <input
+        className="professionInput"
+        value={v}
+        placeholder="—"
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => v.trim() !== value && v.trim() !== 'zmiešané' && onCommit(v.trim().toUpperCase())}
+      />
+    </label>
+  );
+}
+
 function ChapterName({ name, onCommit }: { name: string; onCommit: (v: string) => boolean }) {
   const [draft, setDraft] = useState(name);
   useEffect(() => setDraft(name), [name]);
@@ -329,6 +362,7 @@ function TableGroupEditor({
   const patchRow = (id: string, p: Partial<FieldDef>) => setT({ ...t, fields: t.fields.map((f) => (f.id === id ? { ...f, ...p } : f)) });
   const patchAll = (p: Partial<FieldDef>) => setT({ ...t, fields: t.fields.map((f) => (rowIds.includes(f.id) ? { ...f, ...p } : f)) });
   const first = rows[0];
+  const infoTable = isInfoTable(table);
   return (
     <section className="editorCard tableEditor">
       <div className="tableEditorHead">
@@ -358,7 +392,7 @@ function TableGroupEditor({
 
       <details className="columnsBox">
         <summary>
-          Stĺpce tabuľky ({table.columns.length}): {table.columns.map((c) => c.label).join(' | ')}
+          Stĺpce tabuľky ({table.columns.length}): {table.columns.map((c) => `${c.label} (${COLUMN_KIND_SHORT[c.kind]})`).join(' | ')}
         </summary>
         {table.columns.map((c, i) => (
           <ColumnEditor
@@ -381,6 +415,19 @@ function TableGroupEditor({
         </button>
       </details>
 
+      {infoTable ? (
+        <p className="subjectLine">
+          <b>Informačná tabuľka</b> – má len pevné stĺpce, pracovník v nej nič nevypĺňa (napr. nastavovacie hodnoty). Ak sa má niečo vyplniť,
+          zmeňte druh stĺpca v „Stĺpce tabuľky“ (napr. na Číslo alebo OK/NOK).
+        </p>
+      ) : (
+      <>
+      {isRecordTable(table) && (
+        <p className="subjectLine">
+          <b>Evidenčná tabuľka</b> – pracovník zapisuje údaje (text, dátum, číslo), nič sa nevyhodnocuje, preto nemá stĺpec Výsledok.
+          Pri povinných riadkoch musia byť vyplnené všetky vypĺňané stĺpce. Na vyhodnotenie pridajte stĺpec OK/NOK alebo číslo s pravidlom.
+        </p>
+      )}
       <div className="checkRow rowSettings">
         <span>Všetky riadky:</span>
         <label className="check">
@@ -411,6 +458,8 @@ function TableGroupEditor({
           </label>
         )}
       </div>
+      </>
+      )}
 
       <div className="tableScroll">
         <table className="rowsTable">
@@ -527,6 +576,7 @@ export function TemplateEditor() {
   const [t, setT] = useState<Template>();
   const action = useAction();
   const groups = useAsync(() => groupRepo.list(), []);
+  const cats = useAsync(() => categoryRepo.list(), []);
   const [preview, setPreview] = useState(false);
   useEffect(() => {
     if (loaded.data) setT(loaded.data);
@@ -962,6 +1012,42 @@ export function TemplateEditor() {
               ))}
           </select>
         </label>
+        <fieldset className="checkSet">
+          <legend>Ďalšie skupiny (profesie), ktoré protokol vypĺňajú</legend>
+          {(groups.data || [])
+            .filter((g) => g.id !== t.groupId && (g.active || t.extraGroupIds?.includes(g.id)))
+            .map((g) => (
+              <label className="check" key={g.id}>
+                <input
+                  type="checkbox"
+                  checked={!!t.extraGroupIds?.includes(g.id)}
+                  onChange={(e) => {
+                    const next = e.target.checked ? [...(t.extraGroupIds || []), g.id] : (t.extraGroupIds || []).filter((x) => x !== g.id);
+                    setT({ ...t, extraGroupIds: next.length ? next : undefined });
+                  }}
+                />
+                {g.name}
+              </label>
+            ))}
+          {!(groups.data || []).some((g) => g.id !== t.groupId) && <small>Žiadne ďalšie skupiny.</small>}
+        </fieldset>
+        <fieldset className="checkSet">
+          <legend>Kategórie, v ktorých sa protokol používa</legend>
+          {(cats.data || DEFAULT_CATEGORIES).map((c) => (
+            <label className="check" key={c.name}>
+              <input
+                type="checkbox"
+                checked={!!t.categories?.includes(c.name)}
+                onChange={(e) => {
+                  const next = e.target.checked ? [...(t.categories || []), c.name] : (t.categories || []).filter((x) => x !== c.name);
+                  setT({ ...t, categories: next.length ? next : undefined });
+                }}
+              />
+              {c.name}
+            </label>
+          ))}
+          <small>{t.categories?.length ? '' : 'Nič nezaškrtnuté = protokol sa dá použiť vo všetkých kategóriách.'}</small>
+        </fieldset>
         <label>
           Schválenie kontrolórom TK
           <select
@@ -1020,12 +1106,17 @@ export function TemplateEditor() {
             <summary>
               <span className="chapterNo">{ci + 1}</span>
               <strong>{ch}</strong>
+              {chapterProfession(t, ch) && <span className="catTag">profesia {chapterProfession(t, ch)}</span>}
               <small>
                 {items.length} {items.length === 1 ? 'položka' : items.length >= 2 && items.length <= 4 ? 'položky' : 'položiek'}
               </small>
             </summary>
             <div className="chapterTools">
               <ChapterName name={ch} onCommit={(v) => commitChapterName(ch, v)} />
+              <ChapterProfession
+                value={chapterProfession(t, ch)}
+                onCommit={(v) => setT({ ...t, fields: t.fields.map((f) => (f.section === ch ? { ...f, profession: v || undefined } : f)) })}
+              />
               <button type="button" className="secondary small" disabled={ci === 0} onClick={() => setT(moveChapter(t, ch, -1))} aria-label="Kapitolu vyššie">
                 ↑ Kapitola
               </button>

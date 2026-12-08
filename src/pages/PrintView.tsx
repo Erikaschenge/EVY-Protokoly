@@ -3,7 +3,7 @@ import { InfoBlock } from '../components/RichText';
 import { ErrorBox, Notice, NotFound } from '../components/ui';
 import { toBlocks } from '../lib/blocks';
 import { useAsync } from '../lib/hooks';
-import { cellText, columnHeader, displayValue, fieldsFor, isInputColumn, ruleText } from '../lib/protocolLogic';
+import { cellText, columnHeader, displayValue, fieldsFor, isInfoTable, isInputColumn, isRecordTable, performersOf, protocolGroups, ruleText } from '../lib/protocolLogic';
 import { groupRepo, protocolRepo, trainsetRepo } from '../repository';
 import type { ReactNode } from 'react';
 import type { Answer, FieldDef, ProtocolInstance, Signature, TableDef, Template, Trainset, WorkGroup } from '../types';
@@ -24,7 +24,7 @@ const fmtDate = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('sk-SK
 const noteText = (a?: Answer) => `${a?.note || ''}${a?.photos?.length ? `${a?.note ? ' • ' : ''}Foto: ${a.photos.length}` : ''}`;
 const resultText = (a?: Answer) => (a?.result === 'NA' ? 'N/A' : a?.result || '');
 
-function GenericTable({ fields, t, p, start }: { fields: FieldDef[]; t: Template; p: ProtocolInstance; start: number }) {
+function GenericTable({ fields, t, p, start, pn }: { fields: FieldDef[]; t: Template; p: ProtocolInstance; start: number; pn: boolean }) {
   return (
     <table className="results">
       <thead>
@@ -35,6 +35,7 @@ function GenericTable({ fields, t, p, start }: { fields: FieldDef[]; t: Template
           <th>Nameraná hodnota / zistenie</th>
           <th>Výsledok</th>
           <th>Poznámka</th>
+          {pn && <th>Os. č.</th>}
         </tr>
       </thead>
       <tbody>
@@ -52,6 +53,7 @@ function GenericTable({ fields, t, p, start }: { fields: FieldDef[]; t: Template
                 {t.header.approval === 'points' && f.inspectionPoint && <small className="tkMark">{tk ? `TK ✓ ${tk.by}` : 'TK – nepotvrdené'}</small>}
               </td>
               <td>{noteText(a)}</td>
+              {pn && <td className="pnCell">{a?.updatedByPn || ''}</td>}
             </tr>
           );
         })}
@@ -60,15 +62,19 @@ function GenericTable({ fields, t, p, start }: { fields: FieldDef[]; t: Template
   );
 }
 
-function PrintTable({ table, rows, p, t }: { table: TableDef | undefined; rows: FieldDef[]; p: ProtocolInstance; t: Template }) {
+function PrintTable({ table, rows, p, t, pn }: { table: TableDef | undefined; rows: FieldDef[]; p: ProtocolInstance; t: Template; pn: boolean }) {
   if (!table) return null;
   // Stĺpec OK/NOK je zároveň výsledkom riadku – samostatný stĺpec Výsledok sa pridá len ak taký stĺpec chýba.
   const hasVerdictColumn = table.columns.some((c) => c.kind === 'ok_nok');
+  const info = isInfoTable(table);
+  // Evidenčná tabuľka (nič sa nevyhodnocuje) nemá stĺpec Výsledok, len Poznámku (N/A, kontrolný bod TK).
+  const noVerdict = info || hasVerdictColumn || isRecordTable(table);
+  const extra = (info ? 0 : noVerdict ? 1 : 2) + (pn && !info ? 1 : 0);
   return (
     <table className="results printCheckTable">
       <thead>
         <tr>
-          <th colSpan={table.columns.length + (hasVerdictColumn ? 1 : 2)} className="tableTitle">
+          <th colSpan={table.columns.length + extra} className="tableTitle">
             {table.title}
           </th>
         </tr>
@@ -76,8 +82,9 @@ function PrintTable({ table, rows, p, t }: { table: TableDef | undefined; rows: 
           {table.columns.map((c) => (
             <th key={c.id}>{columnHeader(c)}</th>
           ))}
-          {!hasVerdictColumn && <th>Výsledok</th>}
-          <th>Poznámka</th>
+          {!noVerdict && <th>Výsledok</th>}
+          {!info && <th>Poznámka</th>}
+          {pn && !info && <th>Os. č.</th>}
         </tr>
       </thead>
       <tbody>
@@ -93,13 +100,16 @@ function PrintTable({ table, rows, p, t }: { table: TableDef | undefined; rows: 
                   {isInputColumn(c) && (a?.result === 'NA' ? 'N/A' : cellText(c, a?.cells?.[c.id]))}
                 </td>
               ))}
-              {!hasVerdictColumn && <td className="resultCell">{resultText(a)}</td>}
+              {!noVerdict && <td className="resultCell">{resultText(a)}</td>}
+              {!info && (
               <td>
                 {noteText(a)}
                 {t.header.approval === 'points' && f.inspectionPoint && (
                   <small className="tkMark">{p.inspections?.[f.id] ? `TK ✓ ${p.inspections[f.id].by}` : 'TK – nepotvrdené'}</small>
                 )}
               </td>
+              )}
+              {pn && !info && <td className="pnCell">{a?.updatedByPn || ''}</td>}
             </tr>
           );
         })}
@@ -166,10 +176,16 @@ export function PrintDocument({ s, p, groups, actions }: { s: Trainset; p: Proto
   const fields = fieldsFor(t);
   const withPhotos = fields.filter((f) => p.answers[f.id]?.photos?.length);
   const devices = p.measuringDevices.filter((m) => m.name.trim() || m.inventoryNumber.trim());
-  const performers = [...new Set(Object.values(p.answers).map((a) => a.updatedBy).filter(Boolean))] as string[];
+  // Kto skúšku vykonal: uložené pri odovzdaní, inak priebežne z vyplnených bodov (viac profesií).
+  const performers = p.performers?.length ? p.performers : performersOf(p);
+  // Stĺpec „Os. č.“ pri bodoch, ak protokol vypĺňalo viac pracovníkov.
+  const showPn = performers.length > 1;
   const approval = t.header.approval || 'none';
   const spotPercent = t.header.spotCheckPercent || 0;
-  const groupName = groups.find((g) => g.id === t.groupId)?.name;
+  const groupName = (protocolGroups(t) || [])
+    .map((id) => groups.find((g) => g.id === id)?.name)
+    .filter(Boolean)
+    .join(', ');
   // Celkové vyhodnotenie: ak protokol obsahuje bod „Vyhodnotenie“ s výberom, použije sa ten; inak podľa NOK.
   const verdictField = fields.find((f) => f.type === 'single_choice' && /vyhodnoten/i.test(f.label));
   const anyNok = Object.values(p.answers).some((a) => a.result === 'NOK');
@@ -231,7 +247,7 @@ export function PrintDocument({ s, p, groups, actions }: { s: Trainset; p: Proto
             <th colSpan={2}>{s.orderScopes.join(' ')}</th>
             <td>ECM F2</td>
             <th>{s.ecmF2}</th>
-            <td>Druh protokolu</td>
+            <td>Kategória (druh)</td>
             <th colSpan={2}>{p.protocolType}</th>
           </tr>
         </tbody>
@@ -275,9 +291,9 @@ export function PrintDocument({ s, p, groups, actions }: { s: Trainset; p: Proto
           lastSection = section;
           let body;
           if (g.kind === 'info') body = <InfoBlock title={g.field.label} text={g.field.help} />;
-          else if (g.kind === 'table') body = <PrintTable table={g.table} rows={g.rows} p={p} t={t} />;
+          else if (g.kind === 'table') body = <PrintTable table={g.table} rows={g.rows} p={p} t={t} pn={showPn} />;
           else {
-            body = <GenericTable fields={g.fields} t={t} p={p} start={counter} />;
+            body = <GenericTable fields={g.fields} t={t} p={p} start={counter} pn={showPn} />;
             counter += g.fields.length;
           }
           return (
@@ -305,7 +321,28 @@ export function PrintDocument({ s, p, groups, actions }: { s: Trainset; p: Proto
         </thead>
         <tbody>
           <tr>
-            <SignCell sig={p.signatures?.performed} fallbackName={p.submittedBy || (approval === 'none' ? p.closedBy : undefined)} fallbackAt={p.submittedAt || p.closedAt} />
+            {performers.length > 1 ? (
+              <td className="signCell multi">
+                {performers.map((x, i) => (
+                  <div key={i} className="signPerson">
+                    <div>
+                      <span>Meno:</span> {x.name}
+                      {x.personalNumber ? ` • Os. č. ${x.personalNumber}` : ''}
+                      {x.at ? ` • ${fmtDate(x.at)}` : ''}
+                    </div>
+                    <div className="signatureLine">
+                      <span>Podpis:</span>
+                    </div>
+                  </div>
+                ))}
+              </td>
+            ) : (
+              <SignCell
+                sig={p.signatures?.performed}
+                fallbackName={p.submittedBy || (approval === 'none' ? p.closedBy : undefined) || performers[0]?.name}
+                fallbackAt={p.submittedAt || p.closedAt}
+              />
+            )}
             {spotPercent > 0 &&
               (p.spotCheckRequired ? (
                 <SignCell sig={p.signatures?.spotCheck} />
@@ -316,7 +353,6 @@ export function PrintDocument({ s, p, groups, actions }: { s: Trainset; p: Proto
           </tr>
         </tbody>
       </table>
-      {performers.length > 0 && <p className="printNote">Údaje zapísali: {performers.join(', ')}</p>}
 
       {withPhotos.length > 0 && (
         <section className="photoAppendix">

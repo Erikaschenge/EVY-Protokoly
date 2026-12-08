@@ -80,7 +80,9 @@ function UserRow({
 }) {
   const [draft, setDraft] = useState(user);
   const [pin, setPin] = useState('');
+  const [prof, setProf] = useState((user.professions || []).join(', '));
   const dirty =
+    prof !== (user.professions || []).join(', ') ||
     draft.name !== user.name ||
     (draft.personalNumber || '') !== (user.personalNumber || '') ||
     draft.role !== user.role ||
@@ -96,6 +98,18 @@ function UserRow({
       <label>
         Osobné číslo
         <input value={draft.personalNumber || ''} onChange={(e) => setDraft({ ...draft, personalNumber: e.target.value.trim() || undefined })} />
+      </label>
+      <label title="Kódy profesií oddelené čiarkou (napr. E, Z). Pracovník uvidí prednostne body svojej profesie.">
+        Profesia (kód)
+        <input
+          value={prof}
+          placeholder="napr. E"
+          onChange={(e) => {
+            setProf(e.target.value);
+            const codes = [...new Set<string>(e.target.value.split(/[,;\s]+/).map((x) => x.trim().toUpperCase()).filter(Boolean))];
+            setDraft({ ...draft, professions: codes.length ? codes : undefined });
+          }}
+        />
       </label>
       <label>
         Rola

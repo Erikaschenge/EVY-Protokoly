@@ -7,7 +7,7 @@ import { useAction, useAsync } from '../lib/hooks';
 import { now, uid } from '../lib/ids';
 import { UNIT_ROLES } from '../lib/templateDefaults';
 import { requirePermission } from '../lib/session';
-import { newProtocol, packageRepo, templateRepo, trainsetRepo } from '../repository';
+import { categoryRepo, newProtocol, packageRepo, templateRepo, trainsetRepo } from '../repository';
 import type { ProtocolInstance, Trainset, VehicleIdentity } from '../types';
 
 export function validateSet(s: Pick<Trainset, 'name' | 'customer' | 'orderNumber' | 'vehicles'>): string {
@@ -66,6 +66,7 @@ export function NewSet() {
       const pack = packages.find((x) => x.id === selectedPackageId);
       const skipped: string[] = [];
       const protocols: ProtocolInstance[] = [];
+      const categories = await categoryRepo.list().catch(() => []);
       for (const item of [...(pack?.items || [])].sort((a, b) => a.order - b.order)) {
         const template = templates.find((t) => t.id === item.templateId);
         if (!template) {
@@ -77,7 +78,14 @@ export function NewSet() {
           skipped.push(`${template.code} – v súprave chýba vozidlo ${item.target}`);
           continue;
         }
-        protocols.push(newProtocol(s.id, template, vehicleId, protocols.length + 1, user.name));
+        // Kategória: prvá kategória šablóny, inak prvá (vstupná). Ten istý protokol k tomu istému vozidlu sa vytvorí len raz.
+        const catName = template.categories?.[0] || categories[0]?.name || 'Vstupný';
+        const category = categories.find((c) => c.name === catName) || { name: catName };
+        if (protocols.some((x) => x.templateId === template.id && (x.vehicleId || '') === (vehicleId || '') && x.protocolType === category.name)) {
+          skipped.push(`${template.code} – v balíku je viackrát (vytvorí sa raz)`);
+          continue;
+        }
+        protocols.push(newProtocol(s.id, template, vehicleId, protocols.length + 1, user.name, { category }));
       }
       if (skipped.length && !window.confirm(`Niektoré protokoly z balíka sa nevytvoria:\n${skipped.join('\n')}\n\nPokračovať?`)) return;
       await trainsetRepo.create({ ...s, updatedAt: now() }, protocols);

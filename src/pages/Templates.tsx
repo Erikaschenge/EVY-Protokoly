@@ -6,14 +6,72 @@ import { useAction, useAsync } from '../lib/hooks';
 import { uid, now } from '../lib/ids';
 import { APPROVAL_LABEL } from '../lib/labels';
 import { requirePermission } from '../lib/session';
-import { groupRepo, packageRepo, templateRepo } from '../repository';
+import { categoryRepo, DEFAULT_CATEGORIES, groupRepo, packageRepo, templateRepo } from '../repository';
 import { importProtocolWorkbook } from '../services/protocolImport';
-import type { Template } from '../types';
+import type { ProtocolCategory, Template } from '../types';
+
+/** Správa kategórií protokolov (Vstupný, Výstupný, Oprava…). */
+function CategoryEditor({ items, close, saved }: { items: ProtocolCategory[]; close: () => void; saved: () => void }) {
+  const [list, setList] = useState(items);
+  const action = useAction();
+  const patch = (i: number, p: Partial<ProtocolCategory>) => setList(list.map((c, j) => (j === i ? { ...c, ...p } : c)));
+  return (
+    <section className="form categoryEditor">
+      <h2>Kategórie protokolov</h2>
+      <p className="subjectLine">
+        Kategória sa vyberá pri pridaní protokolu k vozidlu (napr. vstupná a výstupná skúška toho istého protokolu). Príznak „NOK neprípustný“ znamená, že
+        protokol s NOK bráni odovzdaniu súpravy, kým sa skúška nezopakuje bez NOK. Premenovanie kategórie nezmení už vytvorené protokoly.
+      </p>
+      <ErrorBox message={action.error} onClose={() => action.setError('')} />
+      {list.map((c, i) => (
+        <div className="categoryRow" key={i}>
+          <input aria-label="Názov kategórie" value={c.name} onChange={(e) => patch(i, { name: e.target.value })} />
+          <label className="check">
+            <input type="checkbox" checked={!!c.nokNotAllowed} onChange={(e) => patch(i, { nokNotAllowed: e.target.checked })} /> NOK neprípustný
+          </label>
+          <button type="button" className="secondary small" disabled={i === 0} onClick={() => setList([...list.slice(0, i - 1), list[i], list[i - 1], ...list.slice(i + 1)])}>
+            ↑
+          </button>
+          <button type="button" className="danger small" onClick={() => setList(list.filter((_, j) => j !== i))}>
+            Odstrániť
+          </button>
+        </div>
+      ))}
+      <div className="toolbar">
+        <button type="button" className="secondary" onClick={() => setList([...list, { name: '' }])}>
+          + Kategória
+        </button>
+        <button type="button" className="secondary" onClick={close}>
+          Zrušiť
+        </button>
+        <button
+          type="button"
+          disabled={action.busy}
+          onClick={() =>
+            action.run(async () => {
+              requirePermission('template.manage');
+              if (!list.some((c) => c.name.trim())) throw new Error('Zadajte aspoň jednu kategóriu.');
+              await categoryRepo.save(list);
+              saved();
+            })
+          }
+        >
+          Uložiť kategórie
+        </button>
+      </div>
+    </section>
+  );
+}
 
 export function TemplateList() {
   const n = useNavigate();
   const data = useAsync(() => Promise.all([templateRepo.list(), packageRepo.list(), groupRepo.list()]), []);
   const [active, setActive] = useState('all');
+  const [cat, setCat] = useState('');
+  const [query, setQuery] = useState('');
+  const [editCats, setEditCats] = useState(false);
+  const cats = useAsync(() => categoryRepo.list(), []);
+  const categories = cats.data || DEFAULT_CATEGORIES;
   const [importMessage, setImportMessage] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const action = useAction();
@@ -52,6 +110,9 @@ export function TemplateList() {
         .map((i) => ts.find((t) => t.id === i.templateId))
         .filter((x): x is Template => Boolean(x))
     : ts;
+  const q = query.trim().toLowerCase();
+  const inCat = (t: Template, c: string) => (c === '-' ? !t.categories?.length : !t.categories?.length || t.categories.includes(c));
+  const shown = visible.filter((t) => (!cat || inCat(t, cat)) && (!q || `${t.code} ${t.name}`.toLowerCase().includes(q)));
 
   return (
     <Shell title="Správa protokolov">
@@ -126,7 +187,37 @@ export function TemplateList() {
       <ErrorBox message={action.error || data.error} onClose={() => action.setError('')} />
       {importMessage && <p className="notice preline">{importMessage}</p>}
       {data.loading && !ts.length && <Notice>Načítavam protokoly…</Notice>}
-      {visible.map((t) => (
+      {editCats && (
+        <CategoryEditor
+          items={categories}
+          close={() => setEditCats(false)}
+          saved={() => {
+            setEditCats(false);
+            cats.reload();
+          }}
+        />
+      )}
+      <div className="categoryFilter">
+        <input placeholder="Hľadať kód alebo názov protokolu" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div className="chips">
+          <button type="button" className={!cat ? 'active' : ''} onClick={() => setCat('')}>
+            Všetky ({visible.length})
+          </button>
+          {categories.map((c) => (
+            <button type="button" key={c.name} className={cat === c.name ? 'active' : ''} onClick={() => setCat(c.name)}>
+              {c.name} ({visible.filter((t) => inCat(t, c.name)).length})
+            </button>
+          ))}
+          <button type="button" className={cat === '-' ? 'active' : ''} onClick={() => setCat('-')} title="Šablóny bez zaradenia platia pre všetky kategórie">
+            Nezaradené ({visible.filter((t) => inCat(t, '-')).length})
+          </button>
+          <button type="button" className="secondary small" onClick={() => setEditCats(!editCats)}>
+            Spravovať kategórie
+          </button>
+        </div>
+      </div>
+      {!shown.length && !data.loading && <Notice>Žiadny protokol nevyhovuje výberu.</Notice>}
+      {shown.map((t) => (
         <div className="templateRow" key={t.id}>
           <div>
             <strong>
@@ -137,6 +228,13 @@ export function TemplateList() {
               • verzia {t.version} • {t.fields.length} bodov • {TEMPLATE_STATUS_LABEL[t.status] || t.status}
               {t.groupId ? ` • ${groups.find((g) => g.id === t.groupId)?.name || 'neznáma skupina'}` : ''}
               {t.header.approval && t.header.approval !== 'none' ? ` • ${APPROVAL_LABEL[t.header.approval]}` : ''}
+            </span>
+            <span className="catTags">
+              {(t.categories?.length ? t.categories : ['všetky kategórie']).map((c) => (
+                <small className="catTag" key={c}>
+                  {c}
+                </small>
+              ))}
             </span>
             {t.updatedBy && (
               <small>

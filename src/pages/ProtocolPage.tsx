@@ -6,17 +6,17 @@ import { TableBlock } from '../components/TableBlock';
 import { toBlocks } from '../lib/blocks';
 import { useQueuedPhotos } from '../components/Photos';
 import { Shell } from '../components/Shell';
-import { DebouncedText, ErrorBox, Lightbox, Notice, NotFound, Select, Status } from '../components/ui';
-import { dictionaries as d } from '../dictionaries';
+import { DebouncedText, ErrorBox, Lightbox, Notice, NotFound, Status } from '../components/ui';
 import { errorMessage } from '../lib/errors';
 import { useAction, useAsync } from '../lib/hooks';
 import { uid } from '../lib/ids';
 import { APPROVAL_LABEL } from '../lib/labels';
 import { inMyGroups } from '../lib/permissions';
-import { fieldsFor, missingForFields, missingItems, unconfirmedInspections } from '../lib/protocolLogic';
+import { fieldsFor, missingForFields, missingItems, nokCount, protocolGroups, unconfirmedInspections } from '../lib/protocolLogic';
+import { AssignDialog } from '../components/AssignDialog';
 import { refreshTasks } from '../lib/taskStore';
 import { currentUser, requirePermission, useCan, useSession } from '../lib/session';
-import { protocolDocPath, protocolRepo, trainsetRepo } from '../repository';
+import { protocolDocPath, protocolRepo, templateRepo, trainsetRepo } from '../repository';
 import type { FieldDef, MeasuringDevice, ProtocolInstance } from '../types';
 
 const HISTORY_LABEL: Record<string, string> = {
@@ -27,6 +27,8 @@ const HISTORY_LABEL: Record<string, string> = {
   approved: 'Schválený kontrolórom TK',
   returned: 'Vrátený kontrolórom na doplnenie',
   spot_checked: 'Výberová kontrola vykonaná',
+  assigned: 'Pridelený pracovníkom',
+  repeated: 'Opakovaná skúška',
 };
 
 function useProtocol(sid: string, pid: string) {
@@ -88,6 +90,8 @@ export function ProtocolPage() {
   const { loading, p, error: loadError } = useProtocol(sid, pid);
   const [section, setSection] = useState('');
   const [light, setLight] = useState<string>();
+  const [showAll, setShowAll] = useState(false);
+  const [assignOpen, setAssignOpen] = useState(false);
   const action = useAction();
   const can = useCan();
   const me = useSession();
@@ -128,22 +132,31 @@ export function ProtocolPage() {
   const closed = p.status === 'closed';
   const inReview = p.status === 'review';
   const approval = t.header.approval || 'none';
-  const myGroup = inMyGroups(me, t.groupId);
+  const myGroup = inMyGroups(me, protocolGroups(t));
   const locked = closed || inReview || !can('protocol.fill') || !myGroup;
   const canApprove = inReview && can('protocol.approve');
   const pendingPoints = unconfirmedInspections(p);
   const spotPending = !!p.spotCheckRequired && !p.signatures?.spotCheck;
-  const fields = fieldsFor(t);
+  const allFields = fieldsFor(t);
+  // Viac profesií: pracovník s kódom profesie vidí prednostne body svojej profesie (a body bez profesie).
+  const myProfessions = me?.professions || [];
+  const hasProfessions = allFields.some((f) => f.profession);
+  const professionFilter = hasProfessions && myProfessions.length > 0 && !showAll;
+  const fields = professionFilter ? allFields.filter((f) => !f.profession || myProfessions.includes(f.profession)) : allFields;
   const sections = [...new Set(fields.map((f) => f.section))];
   const current = sections.includes(section) ? section : sections[0] || '';
   const sectionImages = t.sectionImages || {};
   const vehicle = s.vehicles.find((v) => v.id === p.vehicleId);
   const fail = (e: unknown) => action.setError(errorMessage(e));
 
+  const who = () => {
+    const u = currentUser();
+    return u ? { id: u.id, name: u.name, personalNumber: u.personalNumber } : undefined;
+  };
   const answer = (f: FieldDef, patch: Parameters<typeof protocolRepo.saveAnswer>[2]) => {
     if (locked) return;
     protocolRepo
-      .saveAnswer(p, f.id, { vehicleId: f.vehicleSlotIds?.[0], ...patch }, currentUser()?.name)
+      .saveAnswer(p, f.id, { vehicleId: f.vehicleSlotIds?.[0], ...patch }, who())
       .catch(fail);
   };
 
@@ -168,11 +181,29 @@ export function ProtocolPage() {
       window.setTimeout(() => el.classList.remove('flash'), 1600);
     }, 80);
   };
-  const nokFields = fields.filter((f) => p.answers[f.id]?.result === 'NOK');
+  const nokFields = allFields.filter((f) => p.answers[f.id]?.result === 'NOK');
+  const canAssign = can('protocol.assign') && !closed && !inReview && myGroup;
+  const summary = s.protocolIndex[p.id] && { ...s.protocolIndex[p.id], protocolNumber: p.protocolNumber, reportNumber: p.reportNumber, assignees: p.assignees };
+  const nokProblem = !!p.nokNotAllowed && nokCount(p) > 0 && !p.repeatedBy;
+  const repeatProtocol = () =>
+    action.run(async () => {
+      const user = requirePermission('protocol.add');
+      if (!window.confirm(`Vytvoriť nový protokol (opakovaná skúška) k protokolu ${p.protocolNumber || t.name}? Pôvodný protokol ostane v evidencii.`))
+        return;
+      // Opakuje sa podľa aktuálnej aktívnej verzie šablóny, ak existuje; inak podľa pôvodnej kópie.
+      const current = await templateRepo.get(p.templateId).catch(() => undefined);
+      const template = current && current.status === 'active' ? current : t;
+      const fresh = await trainsetRepo.get(s.id);
+      const order = Math.max(0, ...Object.values(fresh?.protocolIndex || {}).map((x) => x.order)) + 1;
+      const next = await protocolRepo.repeat(p, template, order, user.name);
+      refreshTasks();
+      n(`/sets/${s.id}/protocol/${next.id}`);
+    });
 
   /** Kontrola úplnosti pred uzatvorením / odovzdaním na kontrolu. */
   const checkComplete = () => {
-      if (!p.protocolNumber.trim()) throw new Error('Pred uzatvorením vyplňte číslo protokolu.');
+      if (!p.protocolNumber.trim())
+        throw new Error('Protokol nemá číslo protokolu. Zadá ho majster pri pridelení protokolu pracovníkovi (tlačidlo „Prideliť“).');
       if (t.header.measuringMode === 'required' && !p.measuringDevices.some((m) => m.name.trim() && m.inventoryNumber.trim()))
         throw new Error('Pred uzatvorením zadajte použité meradlo (názov aj evidenčné číslo).');
       const missing = missingItems(t, p.answers, pendingCount);
@@ -198,6 +229,9 @@ export function ProtocolPage() {
         throw new Error('Protokol je vybraný na výberovú kontrolu. Pred odovzdaním ju musí potvrdiť majster alebo kontrolór TK.');
       if (p.signatures?.spotCheck && p.signatures.spotCheck.name === user.name)
         throw new Error('Výberovú kontrolu ste potvrdili vy – skúšku musí vykonať a odovzdať iný pracovník.');
+      if (p.nokNotAllowed && nokCount(p) > 0 &&
+        !window.confirm(`Protokol (${p.protocolType}) obsahuje ${nokCount(p)} NOK. V tejto kategórii NOK nie je prípustný – súpravu nebude možné odovzdať, kým sa skúška nezopakuje bez NOK. Pokračovať?`))
+        return;
       if (approval === 'none') {
         await protocolRepo.close(p, user);
         refreshTasks();
@@ -355,6 +389,40 @@ export function ProtocolPage() {
           )}
         </div>
       )}
+      {p.repeatOf && (
+        <div className="notice repeatBanner">
+          Opakovaná skúška.{' '}
+          <button type="button" className="secondary small" onClick={() => n(`/sets/${s.id}/protocol/${p.repeatOf}`)}>
+            Otvoriť pôvodný protokol
+          </button>
+        </div>
+      )}
+      {p.repeatedBy && (
+        <div className="notice repeatBanner">
+          Tento protokol bol nahradený opakovanou skúškou.{' '}
+          <button type="button" className="secondary small" onClick={() => n(`/sets/${s.id}/protocol/${p.repeatedBy}`)}>
+            Otvoriť opakovanú skúšku
+          </button>
+        </div>
+      )}
+      {closed && nokProblem && (
+        <div className="returnedBanner">
+          <b>NOK v protokole kategórie „{p.protocolType}“ nie je prípustný</b> – súpravu nemožno odovzdať, kým sa skúška nezopakuje bez NOK.
+          {can('protocol.add') && (
+            <button type="button" onClick={repeatProtocol} disabled={action.busy}>
+              Opakovať skúšku
+            </button>
+          )}
+        </div>
+      )}
+      {closed && !nokProblem && !p.repeatedBy && nokCount(p) > 0 && can('protocol.add') && (
+        <div className="notice repeatBanner">
+          Protokol bol uzatvorený s NOK. Ak treba skúšku opakovať, vytvorte nový protokol.{' '}
+          <button type="button" className="secondary small" onClick={repeatProtocol} disabled={action.busy}>
+            Opakovať skúšku
+          </button>
+        </div>
+      )}
       {closed && (
         <div className="lockedBanner">
           {p.approvedBy ? 'Protokol schválil kontrolór TK' : 'Protokol je uzatvorený'}
@@ -368,30 +436,46 @@ export function ProtocolPage() {
         </div>
       )}
       <div className="protocolMeta">
-        <label>
-          Číslo protokolu *
-          <DebouncedText
-            value={p.protocolNumber}
-            disabled={locked}
-            onCommit={(v) => protocolRepo.updateHeader(p, { protocolNumber: v.trim() }).catch(fail)}
-          />
-        </label>
-        <label>
-          Hlásenie č.
-          <DebouncedText value={p.reportNumber} disabled={locked} onCommit={(v) => protocolRepo.updateHeader(p, { reportNumber: v.trim() }).catch(fail)} />
-        </label>
-        <Select
-          label="Druh protokolu"
-          value={p.protocolType}
-          disabled={locked}
-          set={(x) => protocolRepo.updateHeader(p, { protocolType: x }).catch(fail)}
-          options={d.protocolTypes}
-        />
+        <div className="metaValue">
+          <span>Číslo protokolu</span>
+          <b>{p.protocolNumber || '—'}</b>
+        </div>
+        <div className="metaValue">
+          <span>Hlásenie č.</span>
+          <b>{p.reportNumber || '—'}</b>
+        </div>
+        <div className="metaValue">
+          <span>Kategória</span>
+          <b>{p.protocolType}</b>
+        </div>
+        <div className="metaValue assigneesMeta">
+          <span>Pridelené</span>
+          <b>{p.assignees?.length ? p.assignees.map((a) => a.name).join(', ') : 'nepridelený'}</b>
+          {canAssign && summary && (
+            <button type="button" className="secondary small" onClick={() => setAssignOpen(true)}>
+              {p.assignees?.length ? 'Zmeniť pridelenie' : 'Prideliť'}
+            </button>
+          )}
+        </div>
         <Status value={p.status} />
         {approval !== 'none' && <small className="approvalInfo">{APPROVAL_LABEL[approval]}</small>}
       </div>
       {t.header.measuringMode !== 'hidden' && (
         <Devices p={p} locked={locked} required={t.header.measuringMode === 'required'} onError={fail} />
+      )}
+      {hasProfessions && myProfessions.length > 0 && (
+        <div className="professionBar">
+          {professionFilter ? (
+            <span>
+              Zobrazené sú body vašej profesie ({myProfessions.join(', ')}) a spoločné body. Skryté: {allFields.length - fields.length}.
+            </span>
+          ) : (
+            <span>Zobrazené sú všetky body protokolu.</span>
+          )}
+          <button type="button" className="secondary small" onClick={() => setShowAll(!showAll)}>
+            {professionFilter ? 'Zobraziť všetky body' : 'Len moja profesia'}
+          </button>
+        </div>
       )}
       <div className="workspace">
         <aside>
@@ -501,6 +585,19 @@ export function ProtocolPage() {
         )}
       </div>
       {light && <Lightbox src={light} close={() => setLight(undefined)} />}
+      {assignOpen && summary && (
+        <AssignDialog
+          trainsetId={s.id}
+          protocols={[summary]}
+          label={() => `${vehicle ? vehicle.roleCode || vehicle.label : 'Jednotka'} – ${t.code} ${t.name}`}
+          close={() => setAssignOpen(false)}
+          done={() => {
+            setAssignOpen(false);
+            set.reload();
+            refreshTasks();
+          }}
+        />
+      )}
     </Shell>
   );
 }

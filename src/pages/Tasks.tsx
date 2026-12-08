@@ -4,7 +4,7 @@ import { ErrorBox, Notice } from '../components/ui';
 import { useTasks } from '../lib/taskStore';
 import { TASK_SECTION, type TaskKind } from '../lib/tasks';
 
-const ORDER: TaskKind[] = ['fix', 'returned', 'spot', 'approve', 'verify', 'assign'];
+const ORDER: TaskKind[] = ['mine', 'fix', 'returned', 'spot', 'approve', 'verify', 'repeat', 'unassigned', 'assign'];
 
 export function TasksPage() {
   const { tasks, loading, error, reload } = useTasks();
