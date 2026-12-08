@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v0.10.0-alpha.3
+- **Hromadný import protokolov**: v „Importovať z Excelu“ možno označiť viac súborov naraz. Každý sa importuje ako návrh,
+  chybný súbor nezastaví ostatné; na konci súhrn (importované / nepodarilo sa / upozornenia). Pri už existujúcom kóde sa
+  aplikácia spýta raz pre celý import (importovať ako nový návrh alebo preskočiť).
+
 ## v0.10.0-alpha.2
 - Report NOK (stav riešenia vstup → výstup) rozpozná aj kategórie s dlhším názvom, napr. „Vstupné vizuálne kontroly“
   a „Výstupné vizuálne kontroly jednotky“ (podľa začiatku názvu Vstup… / Výstup…).
