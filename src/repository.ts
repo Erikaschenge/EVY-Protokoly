@@ -21,7 +21,7 @@ import { deleteObject, listAll, ref, uploadBytes, getDownloadURL } from 'firebas
 import { db, ensureFirebaseReady, fileStorage } from './firebase';
 import { errorCode } from './lib/errors';
 import { now, uid } from './lib/ids';
-import { rollSpotCheck, summarize } from './lib/protocolLogic';
+import { performersOf, rollSpotCheck, summarize } from './lib/protocolLogic';
 import { write } from './lib/saveTracker';
 import { queuePhotos, removeQueuedFor } from './services/uploadQueue';
 import { seedTemplates } from './templates';
@@ -32,6 +32,8 @@ import type {
   FindingHistoryEntry,
   FindingPhotoField,
   FindingStatus,
+  PersonRef,
+  ProtocolCategory,
   ProtocolHistoryEntry,
   ProtocolInstance,
   ProtocolPackage,
@@ -204,8 +206,19 @@ function normalizeProtocol(raw: RawProtocol, trainsetId: string): ProtocolInstan
   };
 }
 
-export function newProtocol(trainsetId: string, template: Template, vehicleId: string | undefined, order: number, user?: string): ProtocolInstance {
+/** Voľby nového protokolu: kategória (druh) a opakovaná skúška. */
+export type NewProtocolOptions = { category?: ProtocolCategory; repeatOf?: string };
+
+export function newProtocol(
+  trainsetId: string,
+  template: Template,
+  vehicleId: string | undefined,
+  order: number,
+  user?: string,
+  options: NewProtocolOptions = {},
+): ProtocolInstance {
   const stamp = now();
+  const category = options.category || { name: 'Vstupný' };
   return {
     id: uid(),
     trainsetId,
@@ -217,10 +230,12 @@ export function newProtocol(trainsetId: string, template: Template, vehicleId: s
     status: 'not_started',
     protocolNumber: '',
     reportNumber: '',
-    protocolType: 'Vstupný',
+    protocolType: category.name,
+    nokNotAllowed: category.nokNotAllowed || undefined,
+    repeatOf: options.repeatOf,
     measuringDevices: [],
     answers: {},
-    history: [{ id: uid(), action: 'created', createdAt: stamp, user }],
+    history: [{ id: uid(), action: options.repeatOf ? 'repeated' : 'created', createdAt: stamp, user }],
     // Náhodný výber na výberovú kontrolu sa urobí pri vytvorení, aby pracovník vedel privolať majstra/kontrolóra.
     spotCheckRequired: rollSpotCheck(template) || undefined,
     createdAt: stamp,
@@ -284,17 +299,19 @@ export const protocolRepo = {
     await write(batch.commit());
   },
   /** Uloží iba zmenené časti jednej odpovede. Fotografie sa menia výhradne cez frontu a removePhoto. */
-  async saveAnswer(p: ProtocolInstance, fieldId: string, patch: Partial<Omit<Answer, 'photos' | 'fieldId'>>, user?: string) {
+  async saveAnswer(p: ProtocolInstance, fieldId: string, patch: Partial<Omit<Answer, 'photos' | 'fieldId'>>, user?: PersonRef) {
     const d = await ready();
     const stamp = now();
-    const merged: Answer = { ...p.answers[fieldId], ...patch, fieldId, updatedAt: stamp, updatedBy: user };
+    // Kto bod vyplnil: meno, osobné číslo a ID prihláseného (viac profesií v jednom protokole).
+    const who = { updatedBy: user?.name, updatedByPn: user?.personalNumber || undefined, updatedById: user?.id };
+    const merged: Answer = { ...p.answers[fieldId], ...patch, fieldId, updatedAt: stamp, ...who };
     const next: ProtocolInstance = {
       ...p,
       answers: { ...p.answers, [fieldId]: merged },
       status: p.status === 'not_started' ? 'in_progress' : p.status,
       updatedAt: stamp,
     };
-    const entries: [FieldPath | string, unknown][] = Object.entries({ ...patch, fieldId, updatedAt: stamp, updatedBy: user }).map(
+    const entries: [FieldPath | string, unknown][] = Object.entries({ ...patch, fieldId, updatedAt: stamp, ...who }).map(
       ([k, v]) => [new FieldPath('answers', fieldId, k), v === undefined ? undefined : stripUndefined(v)],
     );
     entries.push(['status', next.status], ['updatedAt', stamp]);
@@ -321,7 +338,7 @@ export const protocolRepo = {
     const stamp = now();
     await this.transition(
       p,
-      { status: 'closed', closedAt: stamp, closedBy: user.name, signatures: { performed: signature(user, stamp) } },
+      { status: 'closed', closedAt: stamp, closedBy: user.name, performers: performersOf(p, user, stamp), signatures: { performed: signature(user, stamp) } },
       'closed',
       user.name,
     );
@@ -360,7 +377,14 @@ export const protocolRepo = {
     const stamp = now();
     await this.transition(
       p,
-      { status: 'review', submittedAt: stamp, submittedBy: user.name, returnNote: undefined, signatures: { performed: signature(user, stamp) } },
+      {
+        status: 'review',
+        submittedAt: stamp,
+        submittedBy: user.name,
+        returnNote: undefined,
+        performers: performersOf(p, user, stamp),
+        signatures: { performed: signature(user, stamp) },
+      },
       'submitted',
       user.name,
     );
@@ -397,6 +421,49 @@ export const protocolRepo = {
         stamp,
       ),
     );
+  },
+  /** Majster pridelí protokol pracovníkom s číslom protokolu a hlásenia (bez nich sa prideliť nedá). */
+  async assign(p: ProtocolInstance, assignees: PersonRef[], numbers: { protocolNumber: string; reportNumber: string }, user: string) {
+    const protocolNumber = numbers.protocolNumber.trim();
+    const reportNumber = numbers.reportNumber.trim();
+    if (!protocolNumber || !reportNumber) throw new Error('Pred pridelením zadajte číslo protokolu aj číslo hlásenia.');
+    if (!assignees.length) throw new Error('Vyberte aspoň jedného pracovníka.');
+    if (p.status === 'closed' || p.status === 'review') throw new Error('Odovzdaný alebo uzatvorený protokol už nemožno prideliť.');
+    const stamp = now();
+    const people = assignees.map((a) => stripUndefined({ id: a.id, name: a.name, personalNumber: a.personalNumber || undefined }));
+    await this.transition(
+      p,
+      { assignees: people, assignedAt: stamp, assignedBy: user, protocolNumber, reportNumber },
+      'assigned',
+      user,
+      `${people.map((x) => x.name).join(', ')} • č. ${protocolNumber} • hlásenie ${reportNumber}`,
+    );
+  },
+  /** Opakovaná skúška: nový protokol prepojený s pôvodným (pôvodný ostáva v evidencii). */
+  async repeat(p: ProtocolInstance, template: Template, order: number, user: string): Promise<ProtocolInstance> {
+    if (p.repeatedBy) throw new Error('Tento protokol už bol zopakovaný.');
+    const d = await ready();
+    const stamp = now();
+    const next = newProtocol(p.trainsetId, template, p.vehicleId, order, user, {
+      category: { name: p.protocolType, nokNotAllowed: p.nokNotAllowed },
+      repeatOf: p.id,
+    });
+    const entry: ProtocolHistoryEntry = { id: uid(), action: 'repeated', note: 'Skúška sa opakuje v novom protokole', createdAt: stamp, user };
+    const original: ProtocolInstance = { ...p, repeatedBy: next.id, updatedAt: stamp };
+    const batch = writeBatch(d);
+    batch.set(protocolRef(d, p.trainsetId, next.id), stripUndefined(next));
+    batch.update(protocolRef(d, p.trainsetId, p.id), { repeatedBy: next.id, updatedAt: stamp, history: arrayUnion(entry) });
+    batch.update(
+      trainsetRef(d, p.trainsetId),
+      new FieldPath('protocolIndex', next.id),
+      stripUndefined(summarize(next)),
+      new FieldPath('protocolIndex', p.id),
+      stripUndefined(summarize(original)),
+      'updatedAt',
+      stamp,
+    );
+    await write(batch.commit());
+    return next;
   },
   async transition(
     p: ProtocolInstance,
@@ -785,6 +852,29 @@ export const userRepo = {
 };
 
 // ---------------------------------------------------------------- pracovné skupiny
+
+/** Predvolené kategórie (druhy) protokolov. */
+export const DEFAULT_CATEGORIES: ProtocolCategory[] = [
+  { name: 'Vstupný' },
+  { name: 'Výstupný', nokNotAllowed: true },
+  { name: 'Oprava' },
+];
+
+/** Kategórie protokolov – jeden dokument system/categories (spravuje TPV/admin). */
+export const categoryRepo = {
+  async list(): Promise<ProtocolCategory[]> {
+    const d = await ready();
+    const snap = await getDoc(doc(d, 'system', 'categories'));
+    const items = snap.exists() ? (snap.data().items as ProtocolCategory[] | undefined) : undefined;
+    return items?.length ? items : DEFAULT_CATEGORIES;
+  },
+  async save(items: ProtocolCategory[]) {
+    const d = await ready();
+    const clean = items.map((c) => stripUndefined({ name: c.name.trim(), nokNotAllowed: c.nokNotAllowed || undefined })).filter((c) => c.name);
+    if (new Set(clean.map((c) => c.name.toLowerCase())).size !== clean.length) throw new Error('Názvy kategórií sa nesmú opakovať.');
+    await write(setDoc(doc(d, 'system', 'categories'), { items: clean, updatedAt: now() }));
+  },
+};
 
 export const groupRepo = {
   async list(): Promise<WorkGroup[]> {

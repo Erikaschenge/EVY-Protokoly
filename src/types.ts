@@ -44,7 +44,7 @@ export type HeaderDefinition = {
   /** Výberová kontrola počas práce: percento protokolov (napr. 5), pri ktorých treba privolať majstra/kontrolóra */
   spotCheckPercent?: number;
 };
-export type TableColumnKind = 'fixed' | 'image' | 'number' | 'ok_nok' | 'binary' | 'text';
+export type TableColumnKind = 'fixed' | 'image' | 'number' | 'ok_nok' | 'binary' | 'text' | 'date';
 export type TableColumn = {
   id: string;
   label: string;
@@ -94,6 +94,8 @@ export type FieldDef = {
   tableId?: string;
   /** Riadok tabuľky: hodnoty pevných stĺpcov podľa ID stĺpca */
   cells?: Record<string, string>;
+  /** Kód profesie (napr. E – elektrikár); pracovník s kódmi profesií vidí prednostne svoje body */
+  profession?: string;
   /** Doplnené pri rozbalení bodov (fieldsFor) – definícia tabuľky riadku; neukladá sa */
   table?: TableDef;
 };
@@ -114,9 +116,21 @@ export type Template = {
   sections?: string[];
   /** Pracovná skupina, ktorej protokol patrí */
   groupId?: string;
+  /** Ďalšie pracovné skupiny (profesie), ktoré protokol vypĺňajú – ich majstri ho tiež vidia */
+  extraGroupIds?: string[];
+  /** Kategórie (druh protokolu), v ktorých sa šablóna dá použiť, napr. Vstupný, Výstupný; prázdne = všetky */
+  categories?: string[];
   updatedAt: string;
   updatedBy?: string;
 };
+/** Kategória protokolu (druh): Vstupný, Výstupný, Oprava… */
+export type ProtocolCategory = {
+  name: string;
+  /** NOK v takomto protokole bráni odovzdaniu súpravy – skúška sa musí zopakovať bez NOK */
+  nokNotAllowed?: boolean;
+};
+/** Pracovník, ktorému je protokol pridelený / ktorý vypĺňal body */
+export type PersonRef = { id: string; name: string; personalNumber?: string };
 
 export type VehicleIdentity = {
   id: string;
@@ -141,10 +155,14 @@ export type Answer = {
   photos?: string[];
   updatedAt: string;
   updatedBy?: string;
+  /** Osobné číslo toho, kto bod vyplnil */
+  updatedByPn?: string;
+  /** ID používateľa, ktorý bod vyplnil */
+  updatedById?: string;
 };
 export type ProtocolHistoryEntry = {
   id: string;
-  action: 'created' | 'closed' | 'reopened' | 'submitted' | 'approved' | 'returned' | 'spot_checked';
+  action: 'created' | 'closed' | 'reopened' | 'submitted' | 'approved' | 'returned' | 'spot_checked' | 'assigned' | 'repeated';
   note?: string;
   createdAt: string;
   user?: string;
@@ -182,6 +200,18 @@ export type ProtocolInstance = {
   spotCheckRequired?: boolean;
   /** Podpisy: skúšku vykonal a vyhodnotil / skúšku kontroloval / doklad kontroloval */
   signatures?: { performed?: Signature; spotCheck?: Signature; approved?: Signature };
+  /** Všetci, ktorí skúšku vykonali (viac profesií) – doplní sa pri odovzdaní/uzatvorení */
+  performers?: Signature[];
+  /** Pracovníci, ktorým majster protokol pridelil */
+  assignees?: PersonRef[];
+  assignedAt?: string;
+  assignedBy?: string;
+  /** NOK v protokole tejto kategórie bráni odovzdaniu súpravy (prevzaté z kategórie pri vytvorení) */
+  nokNotAllowed?: boolean;
+  /** Opakovaná skúška: ID pôvodného protokolu */
+  repeatOf?: string;
+  /** Pôvodný protokol bol nahradený opakovanou skúškou s týmto ID */
+  repeatedBy?: string;
 };
 export type InspectionConfirm = { by: string; at: string };
 export type Signature = { name: string; personalNumber?: string; at: string };
@@ -197,8 +227,18 @@ export type ProtocolSummary = {
   status: ProtocolStatus;
   nok: number;
   protocolNumber: string;
+  reportNumber?: string;
+  /** Kategória (druh protokolu) */
+  protocolType?: string;
   groupId?: string;
+  /** Všetky skupiny protokolu (hlavná + ďalšie profesie) */
+  groupIds?: string[];
   approval?: ApprovalMode;
+  /** Mená a ID pridelených pracovníkov */
+  assignees?: PersonRef[];
+  nokNotAllowed?: boolean;
+  repeatOf?: string;
+  repeatedBy?: string;
   /** Protokol bol vrátený kontrolórom a čaká na doplnenie */
   returned?: boolean;
   /** Čaká na výberovú kontrolu majstrom/kontrolórom */
@@ -291,6 +331,8 @@ export type AppUser = {
   personalNumber?: string;
   /** Pracovné skupiny používateľa; bez skupiny vidí všetko */
   groupIds?: string[];
+  /** Kódy profesií (napr. E, Z) – pracovník vidí prednostne body svojej profesie */
+  professions?: string[];
   createdAt: string;
   updatedAt: string;
 };
