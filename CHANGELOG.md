@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v0.10.0-alpha.4
+- **Jednotka a vozidlo z kódu protokolu**: 660.x / 661.x = jednotka, číslica za bodkou = vozidlo
+  (.0 = HV6, .1 = VV5, .2 = VV6, .8 = HV5). Import aj editor nastavia vozidlo automaticky (pri nezhode s „Rad vozidla“ upozornenie).
+- Správa protokolov: filtre **Jednotka → Vozidlo → Kategória**, zoznam zoskupený „Jednotka 660 › HV6“.
+- Súprava radu 660 neponúka protokoly 661 a naopak.
+
 ## v0.10.0-alpha.3
 - **Hromadný import protokolov**: v „Importovať z Excelu“ možno označiť viac súborov naraz. Každý sa importuje ako návrh,
   chybný súbor nezastaví ostatné; na konci súhrn (importované / nepodarilo sa / upozornenia). Pri už existujúcom kóde sa
