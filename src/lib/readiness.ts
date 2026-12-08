@@ -1,5 +1,6 @@
 import type { Finding, Trainset } from '../types';
 import { isFindingDone, PRIORITY_LABEL, PROTOCOL_STATUS_LABEL } from './labels';
+import { nokBlocks } from './protocolLogic';
 
 export type ReadinessItem = { kind: 'protocol' | 'finding'; text: string; link: string };
 export type Readiness = {
@@ -25,6 +26,12 @@ export function readiness(set: Trainset, findings: Finding[]): Readiness {
   const warnings: ReadinessItem[] = [];
   if (!protocols.length) blockers.push({ kind: 'protocol', text: 'Súprava nemá žiadne protokoly.', link: `/sets/${set.id}` });
   for (const p of protocols) {
+    if (p.status === 'closed' && nokBlocks(p))
+      blockers.push({
+        kind: 'protocol',
+        text: `${p.templateName} (${vehicleName(p.vehicleId)}) – ${p.protocolType || ''} s ${p.nok} NOK, skúšku treba zopakovať`.replace(' –  s', ' – s'),
+        link: `/sets/${set.id}/protocol/${p.id}`,
+      });
     if (p.status === 'closed') continue;
     const state = p.returned ? 'vrátený kontrolórom na doplnenie' : PROTOCOL_STATUS_LABEL[p.status].toLowerCase();
     blockers.push({

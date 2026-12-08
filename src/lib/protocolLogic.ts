@@ -1,4 +1,4 @@
-import type { Answer, EvalRule, FieldDef, NdtItem, ProtocolInstance, ProtocolSummary, TableColumn, TableDef, Template } from '../types';
+import type { Answer, EvalRule, FieldDef, NdtItem, ProtocolInstance, ProtocolSummary, Signature, TableColumn, TableDef, Template } from '../types';
 
 export const DEFAULT_NDT_METHODS = ['VT', 'MT', 'UT', 'PT'];
 const MAX_QUANTITY = 100;
@@ -45,8 +45,23 @@ export function fieldsFor(t: Template): FieldDef[] {
 
 /** Vstupné (vypĺňané) stĺpce tabuľky. */
 export const isInputColumn = (c: TableColumn) => c.kind !== 'fixed' && c.kind !== 'image';
-/** Stĺpce, ktoré musia byť vyplnené, aby bol riadok kompletný (textový stĺpec je poznámka – nepovinný). */
-const isRequiredColumn = (c: TableColumn) => isInputColumn(c) && c.kind !== 'text';
+/** Stĺpec, ktorý dáva výsledok OK/NOK (OK/NOK, číslo s pravidlom, stav 0/1 s očakávaným stavom). */
+export const isEvaluatingColumn = (c: TableColumn) =>
+  c.kind === 'ok_nok' || (c.kind === 'number' && ruleIsComplete(c.rule)) || (c.kind === 'binary' && c.expectedBinary !== undefined);
+
+/** Informačná tabuľka: má len pevné stĺpce a obrázky, nič sa v nej nevypĺňa. */
+export const isInfoTable = (table: TableDef | undefined) => !!table && !table.columns.some(isInputColumn);
+
+/** Evidenčná tabuľka: niečo sa vypĺňa (výrobné číslo, dátum, hodnota), ale nič sa nevyhodnocuje – bez stĺpca Výsledok. */
+export const isRecordTable = (table: TableDef | undefined) =>
+  !!table && table.columns.some(isInputColumn) && !table.columns.some(isEvaluatingColumn);
+
+/**
+ * Stĺpce, ktoré musia byť vyplnené, aby bol riadok kompletný. Textový stĺpec je pri vyhodnocovanej tabuľke poznámka
+ * (nepovinný), v evidenčnej tabuľke je to zapisovaný údaj (povinný).
+ */
+export const isRequiredColumn = (c: TableColumn, table: TableDef | undefined) =>
+  isInputColumn(c) && (c.kind !== 'text' || isRecordTable(table));
 
 /** Názov riadku tabuľky: zadaný názov, inak hodnoty pevných stĺpcov (napr. „S240 – 1/2“). */
 export function rowLabel(f: FieldDef, t: Template): string {
@@ -77,7 +92,7 @@ export function tableRowResult(table: TableDef | undefined, cells: Record<string
   const inputs = (table?.columns || []).filter(isInputColumn);
   const results = inputs.map((c) => cellResult(c, cells[c.id]));
   if (results.includes('NOK')) return 'NOK';
-  const required = inputs.filter(isRequiredColumn);
+  const required = inputs.filter((c) => isRequiredColumn(c, table));
   const complete = required.length > 0 && required.every((c) => filled(cells[c.id]));
   return complete && results.includes('OK') ? 'OK' : undefined;
 }
@@ -193,7 +208,7 @@ export function ndtResult(items: NdtItem[], quantity: number): 'OK' | 'NOK' | un
 }
 
 export function isAnswered(f: FieldDef, a?: Answer): boolean {
-  if (f.type === 'info') return true;
+  if (f.type === 'info' || (f.type === 'table_row' && isInfoTable(f.table))) return true;
   if (!a) return false;
   if (a.result === 'NA') return true;
   switch (f.type) {
@@ -209,8 +224,8 @@ export function isAnswered(f: FieldDef, a?: Answer): boolean {
       return items.length >= q && items.slice(0, q).every((x) => x.result === 'OK' || x.result === 'NOK');
     }
     case 'table_row': {
-      const required = (f.table?.columns || []).filter(isRequiredColumn);
-      return required.length > 0 && required.every((c) => filled(a.cells?.[c.id]));
+      const required = (f.table?.columns || []).filter((c) => isRequiredColumn(c, f.table));
+      return required.every((c) => filled(a.cells?.[c.id]));
     }
     default:
       return typeof a.value === 'string' && a.value.trim() !== '';
@@ -239,7 +254,7 @@ export function missingForFields(
 ): MissingItem[] {
   const result: MissingItem[] = [];
   for (const f of fields) {
-    if (f.type === 'info') continue;
+    if (f.type === 'info' || (f.type === 'table_row' && isInfoTable(f.table))) continue;
     const a = answers[f.id];
     if (f.required && !isAnswered(f, a)) {
       result.push({ field: f, reason: 'answer' });
@@ -256,6 +271,33 @@ export function nokCount(p: Pick<ProtocolInstance, 'answers'>): number {
   return Object.values(p.answers || {}).filter((a) => a.result === 'NOK').length;
 }
 
+/** Všetky pracovné skupiny šablóny (hlavná + ďalšie profesie); undefined = bez obmedzenia. */
+export function protocolGroups(t: Template | null | undefined): string[] | undefined {
+  const ids = [t?.groupId, ...(t?.extraGroupIds || [])].filter((x): x is string => !!x);
+  return ids.length ? [...new Set(ids)] : undefined;
+}
+
+/**
+ * Kto skúšku vykonal: všetci, ktorí vyplnili aspoň jeden bod (podľa posledného zápisu), v poradí prvého zápisu.
+ * Pracovník, ktorý protokol odovzdáva, je uvedený vždy.
+ */
+export function performersOf(p: Pick<ProtocolInstance, 'answers'>, submitter?: { name: string; personalNumber?: string }, at = ''): Signature[] {
+  const map = new Map<string, Signature>();
+  const answers = Object.values(p.answers || {}).sort((a, b) => (a.updatedAt || '').localeCompare(b.updatedAt || ''));
+  for (const a of answers) {
+    if (!a.updatedBy) continue;
+    const key = a.updatedById || a.updatedBy;
+    const prev = map.get(key);
+    map.set(key, { name: a.updatedBy, personalNumber: a.updatedByPn || prev?.personalNumber, at: a.updatedAt });
+  }
+  if (submitter && ![...map.values()].some((x) => x.name === submitter.name))
+    map.set('submitter', { name: submitter.name, personalNumber: submitter.personalNumber, at });
+  return [...map.values()].map((x) => (x.personalNumber ? x : { name: x.name, at: x.at }));
+}
+
+/** Je protokol problémom pre odovzdanie: kategória nepripúšťa NOK, protokol má NOK a nebol nahradený opakovanou skúškou. */
+export const nokBlocks = (p: Pick<ProtocolSummary, 'nokNotAllowed' | 'nok' | 'repeatedBy'>) => !!p.nokNotAllowed && p.nok > 0 && !p.repeatedBy;
+
 export function summarize(p: ProtocolInstance): ProtocolSummary {
   return {
     id: p.id,
@@ -268,8 +310,15 @@ export function summarize(p: ProtocolInstance): ProtocolSummary {
     status: p.status,
     nok: nokCount(p),
     protocolNumber: p.protocolNumber || '',
+    reportNumber: p.reportNumber || undefined,
+    protocolType: p.protocolType || undefined,
     groupId: p.templateSnapshot?.groupId,
+    groupIds: protocolGroups(p.templateSnapshot),
     approval: p.templateSnapshot?.header.approval || 'none',
+    assignees: p.assignees?.length ? p.assignees : undefined,
+    nokNotAllowed: p.nokNotAllowed || undefined,
+    repeatOf: p.repeatOf,
+    repeatedBy: p.repeatedBy,
     returned: p.status === 'in_progress' && !!p.returnNote ? true : undefined,
     spotCheckPending: p.spotCheckRequired && !p.signatures?.spotCheck && p.status !== 'closed' ? true : undefined,
     updatedAt: p.updatedAt,
@@ -329,6 +378,7 @@ export function displayValue(f: FieldDef, a?: Answer): string {
 export function cellText(c: TableColumn, v: string | number | undefined): string {
   if (v === undefined || v === '') return '';
   if (c.kind === 'number' && typeof v === 'number') return formatNumber(v);
+  if (c.kind === 'date' && typeof v === 'string') return formatDate(v);
   if (c.kind === 'binary' && (v === 0 || v === 1)) {
     const meaning = v === 0 ? c.zeroMeaning : c.oneMeaning;
     return meaning || String(v);
@@ -358,7 +408,7 @@ export function validateTemplate(t: Template): string[] {
     if (tableIds.has(table.id)) errors.push(`${where}: duplicitné ID tabuľky.`);
     tableIds.add(table.id);
     if (!table.title.trim()) errors.push(`${where}: chýba nadpis.`);
-    if (!table.columns.some(isInputColumn)) errors.push(`${where}: musí mať aspoň jeden vypĺňaný stĺpec.`);
+    if (!table.columns.length) errors.push(`${where}: nemá žiadny stĺpec.`);
     table.columns.forEach((c, i) => {
       if (!c.label.trim()) errors.push(`${where}: stĺpec ${i + 1} nemá názov.`);
       if (c.kind === 'number' && c.rule && c.rule.kind !== 'none' && c.rule.kind !== 'manual' && !ruleIsComplete(c.rule))

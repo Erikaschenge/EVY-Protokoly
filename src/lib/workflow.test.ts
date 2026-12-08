@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { seedTemplates } from '../templates';
 import type { AppUser, Finding, ProtocolSummary, Template, Trainset } from '../types';
 import { can, inMyGroups } from './permissions';
-import { unconfirmedInspections, validateTemplate } from './protocolLogic';
+import { nokBlocks, performersOf, unconfirmedInspections, validateTemplate } from './protocolLogic';
 import { readiness } from './readiness';
 import { tasksFor } from './tasks';
 
@@ -124,5 +124,40 @@ describe('moje úlohy', () => {
   it('kontrolór: protokoly na schválenie a chyby na potvrdenie', () => {
     const kinds = tasksFor(user('inspector', undefined, 'tk'), sets, findings).map((t) => t.kind).sort();
     expect(kinds).toEqual(['approve', 'verify']);
+  });
+});
+
+describe('v0.10: kategórie, prideľovanie, viac profesií', () => {
+  it('výstupný protokol s NOK bráni odovzdaniu, kým nie je zopakovaný', () => {
+    const bad = summary({ id: 'v1', status: 'closed', nok: 2, protocolType: 'Výstupný', nokNotAllowed: true });
+    expect(nokBlocks(bad)).toBe(true);
+    expect(readiness(set([bad]), []).ready).toBe(false);
+    expect(readiness(set([bad]), []).blockers[0].text).toContain('zopakovať');
+    const replaced = { ...bad, repeatedBy: 'v2' };
+    const again = summary({ id: 'v2', status: 'closed', nok: 0, protocolType: 'Výstupný', nokNotAllowed: true, repeatOf: 'v1' });
+    expect(readiness(set([replaced, again]), []).ready).toBe(true);
+    // vstupný protokol s NOK odovzdaniu nebráni
+    expect(readiness(set([summary({ status: 'closed', nok: 3, protocolType: 'Vstupný' })]), []).ready).toBe(true);
+  });
+  it('protokol viacerých skupín vidia majstri každej z nich', () => {
+    expect(inMyGroups(user('foreman', ['zamocnici']), ['elektro', 'zamocnici'])).toBe(true);
+    expect(inMyGroups(user('foreman', ['lakovna']), ['elektro', 'zamocnici'])).toBe(false);
+  });
+  it('úlohy: pridelený protokol pracovníkovi, nepridelený majstrovi', () => {
+    const p = summary({ groupIds: ['elektro'], assignees: [{ id: 'w1', name: 'Novák' }] });
+    const q = summary({ id: 'p2', groupIds: ['elektro'] });
+    expect(tasksFor(user('worker', ['elektro'], 'w1'), [set([p, q])], []).map((t) => t.kind)).toEqual(['mine']);
+    expect(tasksFor(user('foreman', ['elektro'], 'm1'), [set([p, q])], []).map((t) => t.kind)).toEqual(['unassigned']);
+    expect(can(user('worker'), 'protocol.assign')).toBe(false);
+    expect(can(user('foreman'), 'protocol.assign')).toBe(true);
+  });
+  it('podpis „vykonal“ obsahuje všetkých, ktorí vypĺňali, s osobným číslom', () => {
+    const answers = {
+      a: { fieldId: 'a', updatedAt: '2026-12-08T08:00:00Z', updatedBy: 'Elektrikár', updatedByPn: '111', updatedById: 'e' },
+      b: { fieldId: 'b', updatedAt: '2026-12-08T09:00:00Z', updatedBy: 'Zámočník', updatedByPn: '222', updatedById: 'z' },
+      c: { fieldId: 'c', updatedAt: '2026-12-08T10:00:00Z', updatedBy: 'Elektrikár', updatedByPn: '111', updatedById: 'e' },
+    };
+    const list = performersOf({ answers }, { name: 'Zámočník', personalNumber: '222' }, '2026-12-08T11:00:00Z');
+    expect(list.map((x) => `${x.name} ${x.personalNumber}`)).toEqual(['Elektrikár 111', 'Zámočník 222']);
   });
 });

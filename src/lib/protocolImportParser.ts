@@ -46,6 +46,7 @@ const COLUMN_KINDS: Record<string, TableColumnKind> = {
   'ok/nok': 'ok_nok',
   'stav 0/1': 'binary',
   text: 'text',
+  datum: 'date',
 };
 const APPROVAL: Record<string, ApprovalMode> = {
   'bez schvalenia': 'none',
@@ -243,6 +244,7 @@ function readField(r: RowReader, index: number, unit: boolean, tables: TableDef[
     quantity: r.num('Množstvo', 'Množstvo opakovaní'),
     defaultMethod: r.str('Predvolená metóda') || undefined,
     componentId: r.str('Pozičné ID') || undefined,
+    profession: r.str('Profesia', 'Kód profesie').toUpperCase() || undefined,
     componentCode: r.str('Katalógové číslo') || undefined,
     materialNumber: r.str('Materiálové číslo') || undefined,
     technicalLocation: r.str('Technická lokácia') || undefined,
@@ -303,6 +305,11 @@ export function parseProtocolSheets(sheets: Record<string, SheetRow[]>, groups: 
   const group = groupName ? groups.find((g) => norm(g.name) === norm(groupName)) : undefined;
   if (groupName && !group)
     warnings.push(`Pracovná skupina „${groupName}“ v aplikácii neexistuje – protokol je bez skupiny. Skupinu založte v časti Používatelia a priraďte ju v editore.`);
+  const list = (v: string) => v.split(/[,;|]/).map((x) => x.trim()).filter(Boolean);
+  const extraNames = list(headerRow.str('Ďalšie skupiny', 'Ďalšie pracovné skupiny'));
+  const extraGroups = extraNames.map((nm) => groups.find((g) => norm(g.name) === norm(nm)));
+  extraNames.forEach((nm, i) => !extraGroups[i] && warnings.push(`Ďalšia skupina „${nm}“ v aplikácii neexistuje – vynechaná.`));
+  const categories = list(headerRow.str('Kategória', 'Kategórie'));
   const spotRaw = headerRow.num('Výberová kontrola %', 'Výberová kontrola');
   if (spotRaw !== undefined && (spotRaw < 0 || spotRaw > 100)) errors.push('„Výberová kontrola %“ musí byť 0 – 100.');
   const usedTables = tables.filter((x) => fields.some((f) => f.tableId === x.id));
@@ -327,6 +334,10 @@ export function parseProtocolSheets(sheets: Record<string, SheetRow[]>, groups: 
       spotCheckPercent: spotRaw || undefined,
     },
     groupId: group?.id,
+    extraGroupIds: extraGroups.filter((g): g is WorkGroup => !!g && g.id !== group?.id).map((g) => g.id).length
+      ? extraGroups.filter((g): g is WorkGroup => !!g && g.id !== group?.id).map((g) => g.id)
+      : undefined,
+    categories: categories.length ? categories : undefined,
     tables: usedTables,
     fields,
     sectionImages: {},

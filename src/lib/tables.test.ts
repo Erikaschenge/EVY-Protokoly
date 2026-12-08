@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { seedTemplates } from '../templates';
 import type { Template } from '../types';
 import { parseProtocolSheets } from './protocolImportParser';
-import { displayValue, fieldsFor, isAnswered, missingItems, rollSpotCheck, tableRowResult, validateTemplate } from './protocolLogic';
+import { cellText, displayValue, fieldsFor, isAnswered, isRecordTable, missingItems, rollSpotCheck, tableRowResult, validateTemplate } from './protocolLogic';
 
 const base = {
   'Kód protokolu': '660.8-808.P.01',
@@ -73,5 +73,43 @@ describe('výberová kontrola', () => {
   });
   it('percento mimo 0 – 100 je chyba šablóny', () => {
     expect(validateTemplate({ ...t, header: { ...t.header, spotCheckPercent: 150 } }).join()).toContain('0 – 100');
+  });
+});
+
+describe('tabuľky bez OK/NOK', () => {
+  type K = 'fixed' | 'number' | 'text' | 'date' | 'ok_nok';
+  const cols = (kinds: K[]) => kinds.map((k, i) => ({ id: `c${i}`, label: `S${i}`, kind: k }));
+  const tpl = (kinds: K[]): Template => ({
+    ...seedTemplates[0],
+    tables: [{ id: 'T', title: 'Tab', columns: cols(kinds) }],
+    fields: [{ id: 'r', section: 'S', label: '', type: 'table_row', tableId: 'T', required: true, cells: { c0: 'A' } }],
+  });
+  it('meracia tabuľka (len číslo) sa dá uložiť aj uzatvoriť', () => {
+    const t = tpl(['fixed', 'number']);
+    expect(validateTemplate(t)).toEqual([]);
+    expect(missingItems(t, {})).toHaveLength(1);
+    expect(missingItems(t, { r: { fieldId: 'r', cells: { c1: 12 }, updatedAt: '' } })).toHaveLength(0);
+  });
+  it('informačná tabuľka (len pevné stĺpce) sa uloží a nič nevyžaduje', () => {
+    const t = tpl(['fixed', 'fixed']);
+    expect(validateTemplate(t)).toEqual([]);
+    expect(missingItems(t, {})).toHaveLength(0);
+  });
+  it('evidenčná tabuľka (text, dátum): bez výsledku, ale všetky údaje povinné', () => {
+    const t = tpl(['fixed', 'text', 'date']);
+    const table = t.tables![0];
+    expect(isRecordTable(table)).toBe(true);
+    expect(validateTemplate(t)).toEqual([]);
+    const ans = (cells: Record<string, string>) => ({ r: { fieldId: 'r', cells, result: tableRowResult(table, cells), updatedAt: '' } });
+    expect(missingItems(t, ans({ c1: 'VČ 123' }))).toHaveLength(1);
+    const full = ans({ c1: 'VČ 123', c2: '2026-12-07' });
+    expect(missingItems(t, full)).toHaveLength(0);
+    expect(full.r.result).toBeUndefined();
+    expect(cellText(table.columns[2], '2026-12-07')).toBe('7. 12. 2026');
+  });
+  it('pri vyhodnocovanej tabuľke ostáva text nepovinnou poznámkou', () => {
+    const t = tpl(['fixed', 'ok_nok', 'text']);
+    expect(isRecordTable(t.tables![0])).toBe(false);
+    expect(missingItems(t, { r: { fieldId: 'r', cells: { c1: 'OK' }, result: 'OK', updatedAt: '' } })).toHaveLength(0);
   });
 });

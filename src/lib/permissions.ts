@@ -19,6 +19,7 @@ export type Permission =
   | 'protocol.delete'
   | 'protocol.approve'
   | 'protocol.spotcheck'
+  | 'protocol.assign'
   | 'set.manage'
   | 'set.delete'
   | 'template.manage'
@@ -42,6 +43,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'protocol.delete': 'Odstraňovať protokoly',
   'protocol.approve': 'Schvaľovať protokoly a kontrolné body TK (doklad kontroloval)',
   'protocol.spotcheck': 'Výberová kontrola počas skúšky (skúšku kontroloval)',
+  'protocol.assign': 'Prideľovať protokoly pracovníkom (číslo protokolu a hlásenia)',
   'set.manage': 'Zakladať a upravovať zákazky a súpravy',
   'set.delete': 'Odstraňovať zákazky',
   'template.manage': 'Spravovať šablóny, sprievodky a balíky',
@@ -59,7 +61,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
 };
 
 const WORKER: Permission[] = ['protocol.fill', 'protocol.close', 'finding.create', 'finding.fix'];
-const FOREMAN: Permission[] = [...WORKER, 'protocol.reopen', 'protocol.add', 'protocol.spotcheck', 'finding.assign', 'finding.edit'];
+const FOREMAN: Permission[] = [...WORKER, 'protocol.reopen', 'protocol.add', 'protocol.spotcheck', 'protocol.assign', 'finding.assign', 'finding.edit'];
 const HEAD_FOREMAN: Permission[] = [...FOREMAN, 'protocol.delete', 'finding.delete', 'reports.export', 'readiness.view', 'groups.all'];
 
 /** Matica oprávnení. Zmena oprávnení je len úprava tohto zoznamu. */
@@ -92,8 +94,9 @@ export function seesAllGroups(user: AppUser | null | undefined): boolean {
 }
 
 /** Patrí záznam s danou skupinou do pohľadu používateľa? Záznam bez skupiny vidí každý. */
-export function inMyGroups(user: AppUser | null | undefined, groupId: string | undefined): boolean {
-  return !groupId || seesAllGroups(user) || !!user?.groupIds?.includes(groupId);
+export function inMyGroups(user: AppUser | null | undefined, groupId: string | string[] | undefined): boolean {
+  const ids = (Array.isArray(groupId) ? groupId : [groupId]).filter(Boolean) as string[];
+  return !ids.length || seesAllGroups(user) || ids.some((g) => !!user?.groupIds?.includes(g));
 }
 
 /** Roly, ktorým možno prideliť opravu chyby. */
