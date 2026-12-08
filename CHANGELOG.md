@@ -1,5 +1,32 @@
 # CHANGELOG
 
+## v0.10.0-alpha.1
+- **Kategórie protokolov** (Vstupný, Výstupný, Oprava…; spravuje TPV/admin v Správe protokolov → „Spravovať kategórie“).
+  Šablóna môže patriť do viacerých kategórií (editor, import stĺpec „Kategória“). V Správe protokolov filter podľa kategórie a hľadanie.
+- **Pridanie protokolu**: predmet → kategória → šablóna. Šablóna, ktorá je už k vozidlu v danej kategórii pridelená,
+  sa v ponuke nezobrazí (kontrola aj na serveri, aj pri balíku). Protokoly vozidla sú zoskupené podľa kategórie.
+- **Opakovaná skúška**: pri uzatvorenom protokole s NOK tlačidlo „Opakovať skúšku“ – nový protokol prepojený s pôvodným.
+  Kategória s príznakom „NOK neprípustný“ (predvolene Výstupný): protokol s NOK bráni odovzdaniu súpravy, kým sa skúška nezopakuje.
+- **Prideľovanie protokolov** (majster, hl. majster, admin): pracovník(ci) + číslo protokolu + číslo hlásenia (bez nich sa
+  prideliť nedá); aj hromadne (zaškrtnúť protokoly → „Prideliť vybrané“). Pracovník čísla nemení. Úlohy: „Moje pridelené
+  protokoly“, majster „Prideliť protokoly pracovníkom“.
+- **Viac profesií v protokole**: pri bode sa ukladá meno a os. č. toho, kto ho vyplnil (zobrazené pri bode, v tlači stĺpec
+  Os. č.). „Skúšku vykonal a vyhodnotil“ uvádza všetkých, čo vypĺňali. Kód profesie pri kapitole (editor) / bode (import
+  „Profesia“) a pri používateľovi – pracovník vidí prednostne svoje body (prepínač „Zobraziť všetky body“).
+- Šablóna môže mať **ďalšie pracovné skupiny** – protokol vidia majstri všetkých skupín.
+
+## v0.9.0-alpha.7
+- **Evidenčná tabuľka**: tabuľka, v ktorej sa niečo vypĺňa (výrobné číslo, dátum, os. č.), ale nič sa nevyhodnocuje,
+  nemá stĺpec Výsledok (ani v tlači). Vypĺňané stĺpce sú pri povinných riadkoch povinné (označené *).
+  Pri vyhodnocovanej tabuľke ostáva textový stĺpec nepovinnou poznámkou.
+- Nový druh stĺpca **Dátum** (výber z kalendára, v tlači d. m. rrrr); v importe „Dátum“.
+
+## v0.9.0-alpha.6
+- Tabuľka nemusí mať stĺpec OK/NOK. Stačí ľubovoľný vypĺňaný stĺpec (číslo, 0/1, text) a tabuľka bez
+  vypĺňaných stĺpcov sa uloží ako **informačná tabuľka** (napr. nastavovacie hodnoty) – nič nevyžaduje,
+  zobrazí sa pri vypĺňaní aj v tlači.
+- Editor: pri stĺpcoch tabuľky je vidieť ich druh (pevný, číslo, OK/NOK…).
+
 ## v0.9.0-alpha.5
 - Oprava: kontrolný bod TK v **riadku tabuľky** sa dal označiť (import), ale kontrolór ho nemal ako potvrdiť,
   takže protokol nešlo schváliť. Riadok teraz zobrazuje „Kontrolný bod TK“ s tlačidlom **Potvrdiť vykonanie**;
