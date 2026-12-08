@@ -1,5 +1,6 @@
 import type { ApprovalMode, EvalRule, FieldDef, FieldScope, FieldType, MeasuringMode, PhotoMode, TableColumnKind, TableDef, Template, WorkGroup } from '../types';
 import { uid } from './ids';
+import { parseProtocolCode } from './protocolCode';
 import { validateTemplate } from './protocolLogic';
 import { defaultUnitSlots, singleVehicleSlot, UNIT_ROLES } from './templateDefaults';
 
@@ -298,7 +299,13 @@ export function parseProtocolSheets(sheets: Record<string, SheetRow[]>, groups: 
   if (!name) errors.push('Chýba „Názov protokolu“.');
   const unit = norm(headerRow.raw('Predmet protokolu', 'Rozsah protokolu')) === 'cela jednotka';
   const seriesRaw = headerRow.str('Rad vozidla', 'Určené pre vozidlo');
-  const vehicleSeries = unit ? 'UNIT' : !seriesRaw || norm(seriesRaw) === 'vsetky typy' ? 'ALL' : seriesRaw;
+  // Vozidlo podľa kódu protokolu (660.0 = HV6, .8 = HV5, .1 = VV5, .2 = VV6); stĺpec „Rad vozidla“ potom netreba.
+  const fromCode = parseProtocolCode(code)?.vehicle;
+  if (!unit && fromCode && seriesRaw && norm(seriesRaw) !== 'vsetky typy' && norm(seriesRaw) !== norm(fromCode))
+    warnings.push(`Rad vozidla „${seriesRaw}“ nezodpovedá kódu ${code} (${fromCode}) – použité ${fromCode} podľa kódu.`);
+  const vehicleSeries = unit
+    ? 'UNIT'
+    : fromCode || (!seriesRaw || norm(seriesRaw) === 'vsetky typy' ? 'ALL' : seriesRaw);
   const tables = readTables(findSheet(sheets, 'tabulky'), errors);
   const fields = rows.sort((a, b) => a.order - b.order).map(({ reader }, i) => readField(reader, i, unit, tables));
   const groupName = headerRow.str('Pracovná skupina');
