@@ -359,3 +359,6 @@ p.notice.previewNote{padding:10px 14px;cursor:pointer}
 .addProtocol{grid-template-columns:1fr 1fr 1.6fr auto}
 .protocolRow>button{align-items:flex-start}.protocolRow>button .status{flex-shrink:0;margin-left:8px}
 @media(max-width:850px){.addProtocol{grid-template-columns:1fr}}
+.chips>b{align-self:center;font-size:13px;color:#4c6070;min-width:78px}
+.templateGroup{margin:18px 0 4px;font-size:15px;color:#123b62;border-bottom:2px solid #dbe4ea;padding-bottom:4px}
+.codeHint{color:#2b6a3f;font-weight:600}
