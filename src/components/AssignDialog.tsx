@@ -57,8 +57,6 @@ export function AssignDialog({
       const user = requirePermission('protocol.assign');
       if (!picked.length) throw new Error('Vyberte aspoň jedného pracovníka.');
       if (missing.length) throw new Error(`Doplňte číslo protokolu a číslo hlásenia (chýba pri ${missing.length} protokoloch).`);
-      const numbers = protocols.map((p) => rows[p.id].protocolNumber.trim());
-      if (new Set(numbers).size !== numbers.length) throw new Error('Čísla protokolov sa v jednom pridelení nesmú opakovať.');
       const people = candidates.filter((u) => picked.includes(u.id)).map(personOf);
       setBusy(true);
       for (const s of protocols) {
@@ -119,10 +117,17 @@ export function AssignDialog({
             className="secondary small"
             onClick={() => {
               const first = rows[protocols[0].id];
-              setRows((x) => Object.fromEntries(protocols.map((p) => [p.id, { ...x[p.id], reportNumber: x[p.id].reportNumber || first.reportNumber }])));
+              setRows((x) =>
+                Object.fromEntries(
+                  protocols.map((p) => [
+                    p.id,
+                    { protocolNumber: x[p.id].protocolNumber || first.protocolNumber, reportNumber: x[p.id].reportNumber || first.reportNumber },
+                  ]),
+                ),
+              );
             }}
           >
-            Doplniť číslo hlásenia z prvého riadku do prázdnych
+            Doplniť čísla z prvého riadku do prázdnych
           </button>
         )}
         <h3>2. Pracovníci ({picked.length} vybraní)</h3>
