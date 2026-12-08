@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## v0.10.0-alpha.6
+- Pridelenie: rovnaké číslo protokolu pri viacerých protokoloch je povolené (pre jednu jednotku sa opakuje).
+  Tlačidlo „Doplniť čísla z prvého riadku do prázdnych“ doplní číslo protokolu aj hlásenia.
+
 ## v0.10.0-alpha.5
 - **Automatické balíky**: Správa protokolov má záložky jednotka · vozidlo (napr. „660 · HV5“) vytvorené automaticky
   podľa kódu protokolu – nový import sa zaradí sám. Ručné balíky ostávajú (oddelené, „+ Ručný balík“).
