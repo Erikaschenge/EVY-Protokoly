@@ -79,30 +79,58 @@ export function TemplateList() {
   const packs = data.data?.[1] || [];
   const groups = data.data?.[2] || [];
 
-  const runImport = (file?: File) =>
+  /** Import jedného alebo viacerých Excelov naraz – chybný súbor nezastaví ostatné, na konci súhrn. */
+  const runImport = (list?: FileList | null) =>
     action.run(async () => {
-      if (!file) return;
-      setImportMessage('Načítavam súbor…');
+      const files = Array.from(list || []);
+      if (!files.length) return;
+      const user = requirePermission('template.manage');
+      const ok: string[] = [];
+      const failed: string[] = [];
+      const notes: string[] = [];
+      const codes = new Set(ts.map((x) => x.code));
+      let duplicates: 'ask' | 'import' | 'skip' = 'ask';
       try {
-        const { template, warnings } = await importProtocolWorkbook(file, groups);
-        const existing = ts.find((x) => x.code === template.code);
-        if (existing && !window.confirm(`Protokol ${template.code} už existuje. Importovať ho ako nový návrh?`)) {
-          setImportMessage('Import bol zrušený.');
-          return;
+        for (const [i, file] of files.entries()) {
+          setImportMessage(`Importujem ${i + 1}/${files.length}: ${file.name}…`);
+          try {
+            const { template, warnings } = await importProtocolWorkbook(file, groups);
+            if (codes.has(template.code)) {
+              if (duplicates === 'ask') {
+                const many = files.length > 1;
+                duplicates = window.confirm(
+                  `Protokol ${template.code} už existuje.${many ? ' Platí pre všetky už existujúce protokoly v tomto importe.' : ''}\n\n` +
+                    'OK = importovať ako nový návrh, Zrušiť = preskočiť.',
+                )
+                  ? 'import'
+                  : 'skip';
+              }
+              if (duplicates === 'skip') {
+                notes.push(`${file.name}: preskočený – protokol ${template.code} už existuje.`);
+                continue;
+              }
+            }
+            await templateRepo.save(template, user.name);
+            codes.add(template.code);
+            ok.push(`${template.code} ${template.name} – ${template.fields.length} bodov`);
+            notes.push(...warnings.map((w) => `${template.code}: ${w}`));
+          } catch (e) {
+            failed.push(`${file.name}: ${e instanceof Error ? e.message : String(e)}`);
+          }
         }
-        await templateRepo.save(template, requirePermission('template.manage').name);
-        data.reload();
-        setImportMessage(
-          [`Importovaný protokol ${template.code}: ${template.fields.length} kontrolných bodov (ako návrh).`, ...warnings].join('\n'),
-        );
-      } catch (e) {
-        setImportMessage('');
-        throw e;
       } finally {
         if (inputRef.current) inputRef.current.value = '';
+        data.reload();
       }
+      setImportMessage(
+        [
+          `Importované ako návrh: ${ok.length} z ${files.length}`,
+          ...ok.map((x) => `✓ ${x}`),
+          ...(failed.length ? ['', `Nepodarilo sa: ${failed.length}`, ...failed.map((x) => `✗ ${x}`)] : []),
+          ...(notes.length ? ['', 'Upozornenia:', ...notes.map((x) => `• ${x}`)] : []),
+        ].join('\n'),
+      );
     });
-
   const selected = packs.find((x) => x.id === active);
   const visible = selected
     ? [...selected.items]
@@ -134,7 +162,7 @@ export function TemplateList() {
           + Nový protokol
         </button>
         <button type="button" className="secondary" onClick={() => inputRef.current?.click()} disabled={action.busy}>
-          Importovať z Excelu
+          Importovať z Excelu (aj viac naraz)
         </button>
         {selected && (
           <>
@@ -182,7 +210,7 @@ export function TemplateList() {
         <a className="upload" href="./EVY-Predloha-importu-protokolu.xlsx" download>
           Stiahnuť predlohu
         </a>
-        <input ref={inputRef} hidden type="file" accept=".xlsx,.xls" onChange={(e) => runImport(e.target.files?.[0] || undefined)} />
+        <input ref={inputRef} hidden type="file" multiple accept=".xlsx,.xls" onChange={(e) => runImport(e.target.files)} />
       </div>
       <ErrorBox message={action.error || data.error} onClose={() => action.setError('')} />
       {importMessage && <p className="notice preline">{importMessage}</p>}
