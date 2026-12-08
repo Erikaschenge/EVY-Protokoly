@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## v0.10.0-alpha.5
+- **Automatické balíky**: Správa protokolov má záložky jednotka · vozidlo (napr. „660 · HV5“) vytvorené automaticky
+  podľa kódu protokolu – nový import sa zaradí sám. Ručné balíky ostávajú (oddelené, „+ Ručný balík“).
+  Filtre Jednotka/Vozidlo zrušené (nahradili ich záložky), ostáva filter kategórie a hľadanie.
+- **Nová súprava**: „Automaticky pridať protokoly kategórií“ – zaškrtnuté kategórie vytvoria všetky aktívne protokoly
+  pre rad súpravy a jej vozidlá (podľa kódu); zobrazí sa počet. Ručný balík je voliteľný navyše.
+- **Detail súpravy**: tlačidlo „Pridať všetky protokoly kategórie …“ – doplní chýbajúce protokoly ku všetkým vozidlám.
+- Oprava: majster mohol do súpravy pridať protokol inej pracovnej skupiny. Ponúkajú sa len šablóny jeho skupín
+  (aj pri hromadnom pridaní a opakovanej skúške).
+
 ## v0.10.0-alpha.4
 - **Jednotka a vozidlo z kódu protokolu**: 660.x / 661.x = jednotka, číslica za bodkou = vozidlo
   (.0 = HV6, .1 = VV5, .2 = VV6, .8 = HV5). Import aj editor nastavia vozidlo automaticky (pri nezhode s „Rad vozidla“ upozornenie).
