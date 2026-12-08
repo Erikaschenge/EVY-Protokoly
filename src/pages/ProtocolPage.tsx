@@ -408,14 +408,14 @@ export function ProtocolPage() {
       {closed && nokProblem && (
         <div className="returnedBanner">
           <b>NOK v protokole kategórie „{p.protocolType}“ nie je prípustný</b> – súpravu nemožno odovzdať, kým sa skúška nezopakuje bez NOK.
-          {can('protocol.add') && (
+          {can('protocol.add') && myGroup && (
             <button type="button" onClick={repeatProtocol} disabled={action.busy}>
               Opakovať skúšku
             </button>
           )}
         </div>
       )}
-      {closed && !nokProblem && !p.repeatedBy && nokCount(p) > 0 && can('protocol.add') && (
+      {closed && !nokProblem && !p.repeatedBy && nokCount(p) > 0 && can('protocol.add') && myGroup && (
         <div className="notice repeatBanner">
           Protokol bol uzatvorený s NOK. Ak treba skúšku opakovať, vytvorte nový protokol.{' '}
           <button type="button" className="secondary small" onClick={repeatProtocol} disabled={action.busy}>

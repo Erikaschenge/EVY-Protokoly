@@ -10,8 +10,9 @@ import { requirePermission, useCan, useSession } from '../lib/session';
 import { ReadinessPanel } from './Readiness';
 import { categoryRepo, DEFAULT_CATEGORIES, findingRepo, newProtocol, protocolRepo, templateRepo, trainsetRepo } from '../repository';
 import { AssignDialog } from '../components/AssignDialog';
-import { nokBlocks } from '../lib/protocolLogic';
+import { nokBlocks, protocolGroups } from '../lib/protocolLogic';
 import { fitsUnit } from '../lib/protocolCode';
+import { autoProtocols } from '../lib/autoPackage';
 import type { ProtocolSummary, Template, Trainset, TrainsetMeta, VehicleIdentity } from '../types';
 import { SetProgress } from './Dashboard';
 import { validateSet } from './NewSet';
@@ -155,7 +156,8 @@ export function SetDetail() {
       </Shell>
     );
 
-  const active = (templates.data || []).filter((x) => x.status === 'active');
+  // Ponúkajú sa len aktívne šablóny skupín používateľa (majster 2309 nepridá protokol inej skupiny).
+  const active = (templates.data || []).filter((x) => x.status === 'active' && inMyGroups(me, protocolGroups(x)));
   const selectedVehicle = vehicleId === 'unit' ? undefined : s.vehicles.find((v) => v.id === vehicleId);
   const allProtocols = Object.values(s.protocolIndex).sort((a, b) => a.order - b.order);
   const categories = cats.data || DEFAULT_CATEGORIES;
@@ -219,6 +221,23 @@ export function SetDetail() {
       const order = Math.max(0, ...allProtocols.map((p) => p.order)) + 1;
       await protocolRepo.add(s.id, [newProtocol(s.id, selectedTemplate, vid, order, user.name, { category: currentCategory })]);
       setTemplateId('');
+      set.reload();
+    });
+
+  // Automatický balík: všetky chýbajúce protokoly zvolenej kategórie pre všetky vozidlá súpravy (podľa kódu protokolu).
+  const autoMissing = autoProtocols(active, s, [currentCategory]);
+  const addCategory = () =>
+    action.run(async () => {
+      const user = requirePermission('protocol.add');
+      const fresh = await trainsetRepo.get(s.id);
+      const items = autoProtocols(active, fresh || s, [currentCategory]);
+      if (!items.length) throw new Error(`Všetky protokoly kategórie „${currentCategory.name}“ sú už pridelené.`);
+      if (!window.confirm(`Pridať ${items.length} protokolov kategórie „${currentCategory.name}“ ku všetkým vozidlám súpravy?`)) return;
+      let order = Math.max(0, ...Object.values(fresh?.protocolIndex || {}).map((p) => p.order));
+      await protocolRepo.add(
+        s.id,
+        items.map((a) => newProtocol(s.id, a.template, a.vehicleId, ++order, user.name, { category: a.category })),
+      );
       set.reload();
     });
 
@@ -427,6 +446,12 @@ export function SetDetail() {
           <button type="button" onClick={addProtocol} disabled={!available.length || action.busy}>
             Pridať
           </button>
+          <div className="autoAdd">
+            <button type="button" className="secondary" onClick={addCategory} disabled={!autoMissing.length || action.busy}>
+              Pridať všetky protokoly kategórie „{currentCategory.name}“ ({autoMissing.length})
+            </button>
+            <small>Ku všetkým vozidlám súpravy podľa kódu protokolu; už pridelené sa preskočia.</small>
+          </div>
         </section>
       )}
 

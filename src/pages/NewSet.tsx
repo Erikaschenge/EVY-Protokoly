@@ -7,6 +7,7 @@ import { useAction, useAsync } from '../lib/hooks';
 import { now, uid } from '../lib/ids';
 import { UNIT_ROLES } from '../lib/templateDefaults';
 import { requirePermission } from '../lib/session';
+import { autoProtocols } from '../lib/autoPackage';
 import { categoryRepo, newProtocol, packageRepo, templateRepo, trainsetRepo } from '../repository';
 import type { ProtocolInstance, Trainset, VehicleIdentity } from '../types';
 
@@ -51,11 +52,17 @@ export function NewSet() {
     updatedAt: stamp,
   });
   const [packageId, setPackageId] = useState<string>();
+  const [autoCats, setAutoCats] = useState<string[]>();
+  const cats = useAsync(() => categoryRepo.list(), []);
   const action = useAction();
   const lists = useAsync(() => Promise.all([packageRepo.list(), templateRepo.list()]), []);
   const packages = (lists.data?.[0] || []).filter((x) => x.status === 'active');
   const templates = (lists.data?.[1] || []).filter((x) => x.status === 'active');
-  const selectedPackageId = packageId ?? packages[0]?.id ?? '';
+  const selectedPackageId = packageId ?? '';
+  const categoryList = cats.data || [];
+  // Automatický balík: predvolene prvá kategória (napr. vstupné kontroly) – protokoly sa vyberú podľa kódu a vozidiel.
+  const chosenCats = autoCats ?? categoryList.slice(0, 1).map((c) => c.name);
+  const auto = autoProtocols(templates, s, categoryList.filter((c) => chosenCats.includes(c.name)));
   const vehicle = (id: string, p: Partial<VehicleIdentity>) => setS({ ...s, vehicles: s.vehicles.map((v) => (v.id === id ? { ...v, ...p } : v)) });
 
   const save = () =>
@@ -66,7 +73,8 @@ export function NewSet() {
       const pack = packages.find((x) => x.id === selectedPackageId);
       const skipped: string[] = [];
       const protocols: ProtocolInstance[] = [];
-      const categories = await categoryRepo.list().catch(() => []);
+      const categories = categoryList.length ? categoryList : await categoryRepo.list().catch(() => []);
+      for (const a of auto) protocols.push(newProtocol(s.id, a.template, a.vehicleId, protocols.length + 1, user.name, { category: a.category }));
       for (const item of [...(pack?.items || [])].sort((a, b) => a.order - b.order)) {
         const template = templates.find((t) => t.id === item.templateId);
         if (!template) {
@@ -82,7 +90,7 @@ export function NewSet() {
         const catName = template.categories?.[0] || categories[0]?.name || 'Vstupný';
         const category = categories.find((c) => c.name === catName) || { name: catName };
         if (protocols.some((x) => x.templateId === template.id && (x.vehicleId || '') === (vehicleId || '') && x.protocolType === category.name)) {
-          skipped.push(`${template.code} – v balíku je viackrát (vytvorí sa raz)`);
+          skipped.push(`${template.code} – už je pridaný (vytvorí sa raz)`);
           continue;
         }
         protocols.push(newProtocol(s.id, template, vehicleId, protocols.length + 1, user.name, { category }));
@@ -107,10 +115,28 @@ export function NewSet() {
         </label>
         <Select label="Zákazník" value={s.customer} set={(x) => setS({ ...s, customer: x })} options={d.customers} />
         <Select label="Rad jednotky" value={s.series} set={(x) => setS({ ...s, series: x })} options={d.series} />
+        <fieldset className="checkSet autoCats">
+          <legend>Automaticky pridať protokoly kategórií</legend>
+          {categoryList.map((c) => (
+            <label className="check" key={c.name}>
+              <input
+                type="checkbox"
+                checked={chosenCats.includes(c.name)}
+                onChange={(e) => setAutoCats(e.target.checked ? [...chosenCats, c.name] : chosenCats.filter((x) => x !== c.name))}
+              />
+              {c.name}
+            </label>
+          ))}
+          <small>
+            {chosenCats.length
+              ? `Vytvorí sa ${auto.length} protokolov – všetky aktívne protokoly zvolených kategórií pre rad ${s.series || '—'} a vozidlá ${s.vehicles.map((v) => v.roleCode).join(', ')} (podľa kódu protokolu).`
+              : 'Protokoly sa nepridajú automaticky – pridáte ich v detaile súpravy.'}
+          </small>
+        </fieldset>
         <label>
-          Balík protokolov
+          Ručný balík (voliteľne)
           <select value={selectedPackageId} onChange={(e) => setPackageId(e.target.value)}>
-            <option value="">Bez automatického balíka</option>
+            <option value="">Bez ručného balíka</option>
             {packages.map((x) => (
               <option key={x.id} value={x.id}>
                 {x.code} – {x.name}
