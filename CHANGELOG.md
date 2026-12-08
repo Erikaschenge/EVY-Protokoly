@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## v0.10.0-alpha.2
+- Report NOK (stav riešenia vstup → výstup) rozpozná aj kategórie s dlhším názvom, napr. „Vstupné vizuálne kontroly“
+  a „Výstupné vizuálne kontroly jednotky“ (podľa začiatku názvu Vstup… / Výstup…).
+
 ## v0.10.0-alpha.1
 - **Kategórie protokolov** (Vstupný, Výstupný, Oprava…; spravuje TPV/admin v Správe protokolov → „Spravovať kategórie“).
   Šablóna môže patriť do viacerých kategórií (editor, import stĺpec „Kategória“). V Správe protokolov filter podľa kategórie a hľadanie.
