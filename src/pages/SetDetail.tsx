@@ -11,6 +11,7 @@ import { ReadinessPanel } from './Readiness';
 import { categoryRepo, DEFAULT_CATEGORIES, findingRepo, newProtocol, protocolRepo, templateRepo, trainsetRepo } from '../repository';
 import { AssignDialog } from '../components/AssignDialog';
 import { nokBlocks } from '../lib/protocolLogic';
+import { fitsUnit } from '../lib/protocolCode';
 import type { ProtocolSummary, Template, Trainset, TrainsetMeta, VehicleIdentity } from '../types';
 import { SetProgress } from './Dashboard';
 import { validateSet } from './NewSet';
@@ -159,8 +160,9 @@ export function SetDetail() {
   const allProtocols = Object.values(s.protocolIndex).sort((a, b) => a.order - b.order);
   const categories = cats.data || DEFAULT_CATEGORIES;
   const currentCategory = categories.find((c) => c.name === category) || categories[0];
+  // Šablóny pre vybrané vozidlo, kategóriu a jednotku súpravy (protokoly 661.x sa v súprave 660 neponúkajú).
   const forSubject = templatesFor(active, selectedVehicle).filter(
-    (t) => !t.categories?.length || t.categories.includes(currentCategory.name),
+    (t) => (!t.categories?.length || t.categories.includes(currentCategory.name)) && fitsUnit(t, s.series),
   );
   // Šablóna, ktorá je už k vozidlu (alebo jednotke) v tejto kategórii pridelená, sa druhýkrát pridať nedá.
   const assigned = (t: Template) => {

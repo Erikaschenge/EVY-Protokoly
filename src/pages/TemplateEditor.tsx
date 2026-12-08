@@ -25,6 +25,7 @@ import {
 } from '../lib/chapters';
 import { APPROVAL_LABEL } from '../lib/labels';
 import { requirePermission } from '../lib/session';
+import { parseProtocolCode } from '../lib/protocolCode';
 import { categoryRepo, DEFAULT_CATEGORIES, groupRepo, templateRepo } from '../repository';
 import type {
   ApprovalMode,
@@ -952,7 +953,21 @@ export function TemplateEditor() {
       <div className="form grid2">
         <label>
           Kód *
-          <input value={t.code} onChange={(e) => setT({ ...t, code: e.target.value })} />
+          <input
+            value={t.code}
+            onChange={(e) => {
+              // Vozidlo podľa kódu (660.0 = HV6, .8 = HV5, .1 = VV5, .2 = VV6) – pri šablóne celej jednotky sa nemení.
+              const info = parseProtocolCode(e.target.value);
+              const vehicle = info?.vehicle && t.vehicleSeries !== 'UNIT' ? info.vehicle : t.vehicleSeries;
+              setT({ ...t, code: e.target.value, vehicleSeries: vehicle });
+            }}
+          />
+          {parseProtocolCode(t.code) && (
+            <small className="codeHint">
+              Podľa kódu: jednotka {parseProtocolCode(t.code)!.unit}
+              {parseProtocolCode(t.code)!.vehicle ? `, vozidlo ${parseProtocolCode(t.code)!.vehicle}` : ''}
+            </small>
+          )}
         </label>
         <label>
           Názov *

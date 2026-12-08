@@ -6,6 +6,7 @@ import { useAction, useAsync } from '../lib/hooks';
 import { uid, now } from '../lib/ids';
 import { APPROVAL_LABEL } from '../lib/labels';
 import { requirePermission } from '../lib/session';
+import { parseProtocolCode } from '../lib/protocolCode';
 import { categoryRepo, DEFAULT_CATEGORIES, groupRepo, packageRepo, templateRepo } from '../repository';
 import { importProtocolWorkbook } from '../services/protocolImport';
 import type { ProtocolCategory, Template } from '../types';
@@ -68,6 +69,8 @@ export function TemplateList() {
   const data = useAsync(() => Promise.all([templateRepo.list(), packageRepo.list(), groupRepo.list()]), []);
   const [active, setActive] = useState('all');
   const [cat, setCat] = useState('');
+  const [unitF, setUnitF] = useState('');
+  const [vehicleF, setVehicleF] = useState('');
   const [query, setQuery] = useState('');
   const [editCats, setEditCats] = useState(false);
   const cats = useAsync(() => categoryRepo.list(), []);
@@ -140,7 +143,20 @@ export function TemplateList() {
     : ts;
   const q = query.trim().toLowerCase();
   const inCat = (t: Template, c: string) => (c === '-' ? !t.categories?.length : !t.categories?.length || t.categories.includes(c));
-  const shown = visible.filter((t) => (!cat || inCat(t, cat)) && (!q || `${t.code} ${t.name}`.toLowerCase().includes(q)));
+  // Jednotka podľa kódu (660/661), vozidlo podľa príslušnosti šablóny (HV5, VV5, VV6, HV6, celá jednotka).
+  const unitOf = (t: Template) => parseProtocolCode(t.code)?.unit || 'Iné';
+  const vehicleOf = (t: Template) =>
+    t.header.subjectType === 'vehicle_unit' || t.vehicleSeries === 'UNIT' ? 'Celá jednotka' : t.vehicleSeries === 'ALL' || !t.vehicleSeries ? 'Všetky vozidlá' : t.vehicleSeries;
+  const VEHICLE_ORDER = ['HV5', 'VV5', 'VV6', 'HV6', 'Celá jednotka', 'Všetky vozidlá'];
+  const byOrder = (list: string[], order: string[]) =>
+    [...new Set(list)].sort((a, b) => ((order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)) || a.localeCompare(b, 'sk'));
+  const units = byOrder(visible.map(unitOf), ['660', '661']);
+  const inUnit = visible.filter((t) => !unitF || unitOf(t) === unitF);
+  const vehicles = byOrder(inUnit.map(vehicleOf), VEHICLE_ORDER);
+  const shown = inUnit
+    .filter((t) => (!vehicleF || vehicleOf(t) === vehicleF) && (!cat || inCat(t, cat)) && (!q || `${t.code} ${t.name}`.toLowerCase().includes(q)))
+    .sort((a, b) => unitOf(a).localeCompare(unitOf(b)) || VEHICLE_ORDER.indexOf(vehicleOf(a)) - VEHICLE_ORDER.indexOf(vehicleOf(b)) || a.code.localeCompare(b.code, 'sk'));
+  const groupKey = (t: Template) => `${unitOf(t) === 'Iné' ? 'Bez jednotky v kóde' : `Jednotka ${unitOf(t)}`} › ${vehicleOf(t)}`;
 
   return (
     <Shell title="Správa protokolov">
@@ -228,16 +244,39 @@ export function TemplateList() {
       <div className="categoryFilter">
         <input placeholder="Hľadať kód alebo názov protokolu" value={query} onChange={(e) => setQuery(e.target.value)} />
         <div className="chips">
-          <button type="button" className={!cat ? 'active' : ''} onClick={() => setCat('')}>
+          <b>Jednotka:</b>
+          <button type="button" className={!unitF ? 'active' : ''} onClick={() => { setUnitF(''); setVehicleF(''); }}>
             Všetky ({visible.length})
+          </button>
+          {units.map((u) => (
+            <button type="button" key={u} className={unitF === u ? 'active' : ''} onClick={() => { setUnitF(u); setVehicleF(''); }}>
+              {u} ({visible.filter((t) => unitOf(t) === u).length})
+            </button>
+          ))}
+        </div>
+        <div className="chips">
+          <b>Vozidlo:</b>
+          <button type="button" className={!vehicleF ? 'active' : ''} onClick={() => setVehicleF('')}>
+            Všetky ({inUnit.length})
+          </button>
+          {vehicles.map((v) => (
+            <button type="button" key={v} className={vehicleF === v ? 'active' : ''} onClick={() => setVehicleF(v)}>
+              {v} ({inUnit.filter((t) => vehicleOf(t) === v).length})
+            </button>
+          ))}
+        </div>
+        <div className="chips">
+          <b>Kategória:</b>
+          <button type="button" className={!cat ? 'active' : ''} onClick={() => setCat('')}>
+            Všetky
           </button>
           {categories.map((c) => (
             <button type="button" key={c.name} className={cat === c.name ? 'active' : ''} onClick={() => setCat(c.name)}>
-              {c.name} ({visible.filter((t) => inCat(t, c.name)).length})
+              {c.name} ({inUnit.filter((t) => (!vehicleF || vehicleOf(t) === vehicleF) && inCat(t, c.name)).length})
             </button>
           ))}
           <button type="button" className={cat === '-' ? 'active' : ''} onClick={() => setCat('-')} title="Šablóny bez zaradenia platia pre všetky kategórie">
-            Nezaradené ({visible.filter((t) => inCat(t, '-')).length})
+            Nezaradené ({inUnit.filter((t) => (!vehicleF || vehicleOf(t) === vehicleF) && inCat(t, '-')).length})
           </button>
           <button type="button" className="secondary small" onClick={() => setEditCats(!editCats)}>
             Spravovať kategórie
@@ -245,8 +284,10 @@ export function TemplateList() {
         </div>
       </div>
       {!shown.length && !data.loading && <Notice>Žiadny protokol nevyhovuje výberu.</Notice>}
-      {shown.map((t) => (
-        <div className="templateRow" key={t.id}>
+      {shown.map((t, i) => (
+        <div key={t.id}>
+        {(i === 0 || groupKey(shown[i - 1]) !== groupKey(t)) && <h3 className="templateGroup">{groupKey(t)}</h3>}
+        <div className="templateRow">
           <div>
             <strong>
               {t.code} • {t.name}
@@ -302,6 +343,7 @@ export function TemplateList() {
               </button>
             )}
           </div>
+        </div>
         </div>
       ))}
       {!data.loading && !visible.length && <div className="empty">Táto záložka zatiaľ neobsahuje žiadny protokol.</div>}
