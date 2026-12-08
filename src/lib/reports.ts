@@ -111,14 +111,18 @@ export function protocolRows(set: Trainset, protocols: ProtocolInstance[]): Repo
 
 const MAX_PHOTO_COLUMNS = 3;
 
+/** Vstupná / výstupná kategória podľa názvu (Vstupný, Vstupné vizuálne kontroly… / Výstupný, Výstupné…). */
+export const isEntryType = (type?: string) => /^vstup/i.test((type || '').trim());
+export const isExitType = (type?: string) => /^(výstup|vystup)/i.test((type || '').trim());
+
 /** Výstupný protokol k vstupnému: rovnaká šablóna (alebo kód) a rovnaké vozidlo. */
 export function exitCounterpart(p: ProtocolInstance, all: ProtocolInstance[]): ProtocolInstance | undefined {
-  if (p.protocolType !== 'Vstupný') return undefined;
+  if (!isEntryType(p.protocolType)) return undefined;
   return all
     .filter(
       (q) =>
         q.id !== p.id &&
-        q.protocolType === 'Výstupný' &&
+        isExitType(q.protocolType) &&
         (q.vehicleId || '') === (p.vehicleId || '') &&
         (q.templateId === p.templateId || (!!q.templateSnapshot?.code && q.templateSnapshot.code === p.templateSnapshot?.code)),
     )
@@ -126,7 +130,7 @@ export function exitCounterpart(p: ProtocolInstance, all: ProtocolInstance[]): P
 }
 
 function resolution(p: ProtocolInstance, exit: ProtocolInstance | undefined, fieldId: string): string {
-  if (p.protocolType !== 'Vstupný') return '';
+  if (!isEntryType(p.protocolType)) return '';
   if (!exit) return 'Výstupná kontrola nevykonaná';
   const r = exit.answers[fieldId]?.result;
   if (r === 'OK') return 'Vyriešené';
