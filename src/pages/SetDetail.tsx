@@ -5,9 +5,9 @@ import { ErrorBox, Notice, NotFound, Status } from '../components/ui';
 import { useAction, useAsync } from '../lib/hooks';
 import { uid } from '../lib/ids';
 import { inMyGroups } from '../lib/permissions';
-import { readiness } from '../lib/readiness';
+import { progressByVehicle, readiness } from '../lib/readiness';
 import { requirePermission, useCan, useSession } from '../lib/session';
-import { ReadinessPanel } from './Readiness';
+import { ProgressCounts, ReadinessPanel } from './Readiness';
 import { categoryRepo, DEFAULT_CATEGORIES, findingRepo, newProtocol, protocolRepo, templateRepo, trainsetRepo } from '../repository';
 import { AssignDialog } from '../components/AssignDialog';
 import { nokBlocks, protocolGroups } from '../lib/protocolLogic';
@@ -202,6 +202,8 @@ export function SetDetail() {
       : undefined,
   };
   const chosen = index.filter((p) => selected.has(p.id));
+  // Súhrn protokolov vozidla podľa toho, čo používateľ vidí (svoje skupiny).
+  const progress = progressByVehicle({ ...s, protocolIndex: Object.fromEntries(index.map((p) => [p.id, p])) });
 
   const addProtocol = () =>
     action.run(async () => {
@@ -531,6 +533,7 @@ export function SetDetail() {
                 <p>
                   UIC: <b>{v.uic}</b>
                 </p>
+                {progress.find((x) => x.vehicleId === v.id) && <ProgressCounts p={progress.find((x) => x.vehicleId === v.id)!} />}
                 <ProtocolList items={byVehicle(v.id)} {...listProps} />
               </>
             )}
