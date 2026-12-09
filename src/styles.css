@@ -366,3 +366,16 @@ p.notice.previewNote{padding:10px 14px;cursor:pointer}
 .protocolTabs .manualTab{border-style:dashed}
 .autoAdd{grid-column:1/-1;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.autoAdd small{color:#4c6070}
 .autoCats{grid-column:1/-1}
+/* Pripravenosť – súhrn podľa vozidla, zbalené prekážky */
+.vehicleProgress{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin:10px 0 4px}
+.vp{background:#f6f9fb;border:1px solid #dbe4ea;border-radius:9px;padding:8px 10px;display:grid;gap:5px}.vp.done{background:#eaf6ee;border-color:#a9d6b6}
+.vp strong{font-size:14px}
+.vpCounts{display:flex;flex-wrap:wrap;gap:4px}
+.vpc{font-size:12px;font-weight:700;border-radius:10px;padding:2px 8px;border:1px solid transparent;white-space:nowrap}
+.vpc.ns{background:#fff3e0;color:#8a4b00;border-color:#f3c98b}.vpc.ip{background:#e4f0f7;color:#155d91;border-color:#9cc3df}
+.vpc.rv{background:#efe9ff;color:#4b2fa0;border-color:#c8b8f2}.vpc.rp{background:#fde4e4;color:#a11d1d;border-color:#f0a9a9}
+.vpc.cl{background:#eef3f6;color:#314657;border-color:#cbd6dd}
+.vpEmpty{color:#6b7c88}
+.vehicleGrid.detail .vpCounts{margin:6px 0 8px}
+.blockerDetails{margin-top:8px}.blockerDetails summary{cursor:pointer;font-weight:700;color:#a11d1d}
+.blockerGroup h4{margin:8px 0 2px;font-size:13px;color:#314657}
