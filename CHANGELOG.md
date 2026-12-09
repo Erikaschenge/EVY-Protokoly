@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v0.10.0-alpha.7
+- **Pripravenosť – súhrn podľa vozidla**: pri každom vozidle (a celej jednotke) počet nezačatých, rozpracovaných,
+  na kontrole TK, na zopakovanie a uzatvorených protokolov – v Pripravenosti aj v paneli detailu súpravy.
+- Zoznam „Čo bráni odovzdaniu“ je zbalený (otvorený len pri najviac 5 položkách; v Pripravenosti vždy zbalený)
+  a zoskupený podľa vozidla – vozidlá v detaile súpravy už netreba hľadať scrollovaním.
+- Karty vozidiel v detaile súpravy majú rovnaký súhrn stavov protokolov.
+
 ## v0.10.0-alpha.6
 - Pridelenie: rovnaké číslo protokolu pri viacerých protokoloch je povolené (pre jednu jednotku sa opakuje).
   Tlačidlo „Doplniť čísla z prvého riadku do prázdnych“ doplní číslo protokolu aj hlásenia.
