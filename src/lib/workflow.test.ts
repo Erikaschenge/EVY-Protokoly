@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { seedTemplates } from '../templates';
-import type { AppUser, Finding, ProtocolSummary, Template, Trainset } from '../types';
+import type { AppUser, FieldDef, Finding, ProtocolSummary, Template, Trainset } from '../types';
 import { can, inMyGroups } from './permissions';
-import { nokBlocks, performersOf, unconfirmedInspections, validateTemplate } from './protocolLogic';
+import { fieldGroup, isAssignedTo, nokBlocks, performersOf, pointGroupsOf, unassignedGroups, unconfirmedInspections, validateTemplate } from './protocolLogic';
+import { categoryApprover } from './categories';
 import { readiness } from './readiness';
 import { tasksFor } from './tasks';
 
@@ -159,5 +160,65 @@ describe('v0.10: kategórie, prideľovanie, viac profesií', () => {
     };
     const list = performersOf({ answers }, { name: 'Zámočník', personalNumber: '222' }, '2026-12-08T11:00:00Z');
     expect(list.map((x) => `${x.name} ${x.personalNumber}`)).toEqual(['Elektrikár 111', 'Zámočník 222']);
+  });
+});
+
+describe('v0.11: skupiny po bodoch, potvrdzovanie majstrom, výberová kontrola', () => {
+  const tpl = (fields: Partial<FieldDef>[], extra?: string[]): Template => ({
+    id: 't1',
+    code: '660.8-1',
+    name: 'Test',
+    description: '',
+    version: '1',
+    status: 'active',
+    vehicleSeries: 'HV5',
+    header: { subjectType: 'single_vehicle', measuringMode: 'hidden', vehicleSlots: [], templateEffectiveDate: '2026-01-01' },
+    groupId: '2309',
+    extraGroupIds: extra,
+    tables: [],
+    sectionImages: {},
+    updatedAt: '',
+    fields: fields.map((f, i) => ({ id: `f${i}`, section: 'A', label: `Bod ${i}`, type: 'ok_nok', required: true, ...f }) as FieldDef),
+  });
+  it('skupiny bodov: hlavná skupina je predvolená, ďalšia podľa bodu', () => {
+    const t = tpl([{}, { groupId: '2321' }, { type: 'info' }], ['2321']);
+    expect(pointGroupsOf(t)).toEqual(['2309', '2321']);
+    expect(fieldGroup(t.fields[0], t)).toBe('2309');
+    expect(fieldGroup(t.fields[1], t)).toBe('2321');
+    expect(pointGroupsOf(tpl([{}]))).toEqual(['2309']);
+  });
+  it('pridelenie po skupinách: chýbajúca skupina sa hlási', () => {
+    const p = summary({ pointGroups: ['2309', '2321'], assignees: [{ id: 'w1', name: 'Novák', groupId: '2309' }] });
+    expect(unassignedGroups(p)).toEqual(['2321']);
+    expect(unassignedGroups({ ...p, assignees: [...p.assignees!, { id: 'w2', name: 'Kováč', groupId: '2321' }] })).toEqual([]);
+    // staré pridelenie bez skupiny platí za všetky
+    expect(unassignedGroups({ ...p, assignees: [{ id: 'w1', name: 'Novák' }] })).toEqual([]);
+    expect(isAssignedTo(p, 'w1')).toBe(true);
+    expect(isAssignedTo(p, 'w2')).toBe(false);
+  });
+  it('úlohy: majster 2321 vidí nepridelený protokol, majster 2309 už nie', () => {
+    const p = summary({ groupIds: ['2309', '2321'], pointGroups: ['2309', '2321'], assignees: [{ id: 'w1', name: 'Novák', groupId: '2309' }] });
+    expect(tasksFor(user('foreman', ['2321'], 'm2'), [set([p])], []).map((t) => t.kind)).toEqual(['unassigned']);
+    expect(tasksFor(user('foreman', ['2309'], 'm1'), [set([p])], []).map((t) => t.kind)).toEqual([]);
+  });
+  it('vstupné kontroly potvrdzuje majster, nie TK', () => {
+    expect(categoryApprover({ name: 'Vstupné vizuálne kontroly' })).toBe('foreman');
+    expect(categoryApprover({ name: 'Výstupné vizuálne kontroly jednotky' })).toBe('tk');
+    expect(categoryApprover({ name: 'Vstupné', approver: 'tk' })).toBe('tk');
+    const p = summary({ status: 'review', groupId: '2309', approval: 'foreman' });
+    expect(tasksFor(user('inspector', undefined, 'tk'), [set([p])], []).map((t) => t.kind)).toEqual([]);
+    expect(tasksFor(user('foreman', ['2309'], 'm1'), [set([p])], []).map((t) => t.kind)).toEqual(['confirm']);
+    expect(can(user('foreman'), 'protocol.confirm')).toBe(true);
+    expect(can(user('inspector'), 'protocol.confirm')).toBe(false);
+  });
+  it('výberovú kontrolu potvrdzuje len kontrolór TK', () => {
+    expect(can(user('inspector'), 'protocol.spotcheck')).toBe(true);
+    expect(can(user('foreman'), 'protocol.spotcheck')).toBe(false);
+    expect(can(user('head_foreman'), 'protocol.spotcheck')).toBe(false);
+  });
+  it('vrátený protokol: úloha len pre prideleného pracovníka', () => {
+    const p = summary({ returned: true, groupId: '2309', assignees: [{ id: 'w1', name: 'Novák', groupId: '2309' }] });
+    expect(tasksFor(user('worker', ['2309'], 'w1'), [set([p])], []).map((t) => t.kind).sort()).toEqual(['mine', 'returned']);
+    expect(tasksFor(user('worker', ['2309'], 'w9'), [set([p])], []).map((t) => t.kind)).toEqual([]);
   });
 });

@@ -20,11 +20,12 @@ describe('automatický balík podľa kódu a kategórie', () => {
   ];
   const set = { series: '660', vehicles: [V('v1', 'HV5'), V('v2', 'VV5'), V('v3', 'VV6')], protocolIndex: {} };
   it('vyberie aktívne protokoly kategórie pre jednotku a vozidlá súpravy', () => {
-    expect(autoProtocols(ts, set, [IN]).map((x) => `${x.template.id}@${x.vehicleId}`)).toEqual(['a@v1', 'b@v2']);
+    // 661 a 660 majú rovnaké vozidlá – protokol 661.8 platí aj pre súpravu 660
+    expect(autoProtocols(ts, set, [IN]).map((x) => `${x.template.id}@${x.vehicleId}`)).toEqual(['a@v1', 'd@v1', 'b@v2']);
     expect(autoProtocols(ts, set, [OUT]).map((x) => `${x.template.id}@${x.vehicleId}`).sort()).toEqual(['a@v1', 'b@v2', 'c@v3']);
   });
   it('už pridelené preskočí', () => {
     const withA = { ...set, protocolIndex: { p: { id: 'p', templateId: 'a', vehicleId: 'v1', protocolType: IN.name } as never } };
-    expect(autoProtocols(ts, withA, [IN]).map((x) => x.template.id)).toEqual(['b']);
+    expect(autoProtocols(ts, withA, [IN]).map((x) => x.template.id)).toEqual(['d', 'b']);
   });
 });

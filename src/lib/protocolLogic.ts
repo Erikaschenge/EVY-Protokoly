@@ -1,4 +1,4 @@
-import type { Answer, EvalRule, FieldDef, NdtItem, ProtocolInstance, ProtocolSummary, Signature, TableColumn, TableDef, Template } from '../types';
+import type { Answer, ApprovalMode, EvalRule, FieldDef, NdtItem, ProtocolInstance, ProtocolSummary, Signature, TableColumn, TableDef, Template } from '../types';
 
 export const DEFAULT_NDT_METHODS = ['VT', 'MT', 'UT', 'PT'];
 const MAX_QUANTITY = 100;
@@ -207,6 +207,29 @@ export function ndtResult(items: NdtItem[], quantity: number): 'OK' | 'NOK' | un
   return undefined;
 }
 
+/** Dáva bod výsledok OK/NOK? (OK/NOK, meranie s pravidlom alebo ručným vyhodnotením, 0/1 s očakávaným stavom, NDT, výber s NOK možnosťami) */
+export function evaluates(f: FieldDef): boolean {
+  switch (f.type) {
+    case 'ok_nok':
+    case 'ndt':
+      return true;
+    case 'number':
+      return ruleIsComplete(f.rule) || f.rule?.kind === 'manual';
+    case 'binary':
+      return f.expectedBinary !== undefined;
+    case 'single_choice':
+      return !!f.nokOptions?.length;
+    default:
+      return false;
+  }
+}
+
+/** Výsledok výberu z možností: NOK, ak je zvolená možnosť označená ako NOK; OK pri ostatných; bez NOK možností nič. */
+export function choiceResult(f: FieldDef, value: string | undefined): 'OK' | 'NOK' | undefined {
+  if (!f.nokOptions?.length || !value) return undefined;
+  return f.nokOptions.includes(value) ? 'NOK' : 'OK';
+}
+
 export function isAnswered(f: FieldDef, a?: Answer): boolean {
   if (f.type === 'info' || (f.type === 'table_row' && isInfoTable(f.table))) return true;
   if (!a) return false;
@@ -271,6 +294,32 @@ export function nokCount(p: Pick<ProtocolInstance, 'answers'>): number {
   return Object.values(p.answers || {}).filter((a) => a.result === 'NOK').length;
 }
 
+/** Ako sa protokol schvaľuje: majster (kategória bez TK), alebo podľa šablóny (TK celý protokol / kontrolné body / nič). */
+export function effectiveApproval(p: Pick<ProtocolInstance, 'approver' | 'templateSnapshot'>): ApprovalMode | 'foreman' {
+  if (p.approver === 'foreman') return 'foreman';
+  return p.templateSnapshot?.header.approval || 'none';
+}
+
+/** Pracovná skupina bodu: vlastná, inak hlavná skupina šablóny. */
+export const fieldGroup = (f: Pick<FieldDef, 'groupId'>, t: Pick<Template, 'groupId'> | null | undefined) => f.groupId || t?.groupId;
+
+/** Skupiny, ktoré majú v šablóne aspoň jeden bod (na pridelenie pracovníkov). */
+export function pointGroupsOf(t: Template | null | undefined): string[] | undefined {
+  if (!t) return undefined;
+  const ids = [...new Set(t.fields.filter((f) => f.type !== 'info').map((f) => fieldGroup(f, t)).filter((x): x is string => !!x))];
+  return ids.length ? ids : undefined;
+}
+
+/** Skupiny protokolu, za ktoré ešte nie je pridelený pracovník (staré pridelenie bez skupiny platí za všetky). */
+export function unassignedGroups(p: Pick<ProtocolSummary, 'pointGroups' | 'assignees'>): string[] {
+  const list = p.assignees || [];
+  if (list.some((a) => !a.groupId)) return [];
+  return (p.pointGroups || []).filter((g) => !list.some((a) => a.groupId === g));
+}
+
+/** Je protokol pridelený tomuto používateľovi (za ktorúkoľvek skupinu)? */
+export const isAssignedTo = (p: Pick<ProtocolSummary, 'assignees'>, userId: string) => !!p.assignees?.some((a) => a.id === userId);
+
 /** Všetky pracovné skupiny šablóny (hlavná + ďalšie profesie); undefined = bez obmedzenia. */
 export function protocolGroups(t: Template | null | undefined): string[] | undefined {
   const ids = [t?.groupId, ...(t?.extraGroupIds || [])].filter((x): x is string => !!x);
@@ -314,13 +363,15 @@ export function summarize(p: ProtocolInstance): ProtocolSummary {
     protocolType: p.protocolType || undefined,
     groupId: p.templateSnapshot?.groupId,
     groupIds: protocolGroups(p.templateSnapshot),
-    approval: p.templateSnapshot?.header.approval || 'none',
+    approval: effectiveApproval(p),
+    pointGroups: pointGroupsOf(p.templateSnapshot),
     assignees: p.assignees?.length ? p.assignees : undefined,
     nokNotAllowed: p.nokNotAllowed || undefined,
     repeatOf: p.repeatOf,
     repeatedBy: p.repeatedBy,
     returned: p.status === 'in_progress' && !!p.returnNote ? true : undefined,
     spotCheckPending: p.spotCheckRequired && !p.signatures?.spotCheck && p.status !== 'closed' ? true : undefined,
+    spotCheck: p.spotCheckRequired ? (p.signatures?.spotCheck ? 'done' : 'pending') : undefined,
     updatedAt: p.updatedAt,
   };
 }
@@ -428,6 +479,9 @@ export function validateTemplate(t: Template): string[] {
     if (!f.section.trim()) errors.push(`${where}: chýba sekcia.`);
     if (f.type === 'single_choice' && !f.options?.length)
       errors.push(`${where}: zadajte aspoň jednu možnosť výberu.`);
+    const unknownNok = (f.nokOptions || []).filter((x) => !f.options?.includes(x));
+    if (f.type === 'single_choice' && unknownNok.length)
+      errors.push(`${where}: NOK možnosť „${unknownNok.join(', ')}“ nie je medzi možnosťami výberu.`);
     if (f.type === 'number' && f.rule && f.rule.kind !== 'none' && f.rule.kind !== 'manual') {
       if (!ruleIsComplete(f.rule)) errors.push(`${where}: pravidlo vyhodnotenia nemá vyplnené všetky hodnoty.`);
       else if (f.rule.kind === 'range' && f.rule.min! > f.rule.max!) errors.push(`${where}: minimum je väčšie ako maximum.`);

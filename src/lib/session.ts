@@ -62,6 +62,8 @@ export function signIn(user: AppUser) {
 export function signOut() {
   writeCache(null);
   publish(null);
+  // Ďalší prihlásený začína vždy na úvodnej stránke (Súpravy), nie tam, kde skončil predchodca.
+  if (typeof window !== 'undefined') window.location.hash = '#/';
 }
 
 export function currentUser(): AppUser | null {

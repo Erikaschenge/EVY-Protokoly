@@ -11,7 +11,7 @@ export const PRIORITY_LABEL: Record<FindingPriority, string> = { critical: 'Krit
 export const PROTOCOL_STATUS_LABEL: Record<ProtocolStatus, string> = {
   not_started: 'Nezačatý',
   in_progress: 'Rozpracovaný',
-  review: 'Na kontrole TK',
+  review: 'Odovzdaný na kontrolu',
   closed: 'Uzatvorený',
 };
 export const FINDING_CATEGORIES = [

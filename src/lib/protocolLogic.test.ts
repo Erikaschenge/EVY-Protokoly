@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { seedTemplates } from '../templates';
 import type { Answer, FieldDef, Template } from '../types';
 import {
+  choiceResult,
   displayValue,
+  evaluates,
   evaluate,
   fieldsFor,
   isAnswered,
@@ -119,5 +121,20 @@ describe('validateTemplate', () => {
     expect(errors.some((e) => e.includes('nemá vyplnené'))).toBe(true);
     expect(errors.some((e) => e.includes('minimum je väčšie'))).toBe(true);
     expect(errors.some((e) => e.includes('možnosť výberu'))).toBe(true);
+  });
+});
+
+describe('v0.11: jedna možnosť s NOK a stĺpce tlače', () => {
+  const choice = { id: 'v', section: 'A', label: 'Vyhodnotenie', type: 'single_choice', options: ['Vyhovel', 'Nevyhovel'], nokOptions: ['Nevyhovel'] } as FieldDef;
+  it('možnosť označená ako NOK dáva výsledok NOK', () => {
+    expect(choiceResult(choice, 'Nevyhovel')).toBe('NOK');
+    expect(choiceResult(choice, 'Vyhovel')).toBe('OK');
+    expect(choiceResult({ ...choice, nokOptions: undefined }, 'Nevyhovel')).toBeUndefined();
+  });
+  it('vyhodnocuje sa len bod s pravidlom alebo OK/NOK', () => {
+    expect(evaluates(choice)).toBe(true);
+    expect(evaluates({ ...choice, nokOptions: undefined })).toBe(false);
+    expect(evaluates({ id: 'x', section: 'A', label: 'Text', type: 'text' } as FieldDef)).toBe(false);
+    expect(evaluates({ id: 'o', section: 'A', label: 'OK', type: 'ok_nok' } as FieldDef)).toBe(true);
   });
 });

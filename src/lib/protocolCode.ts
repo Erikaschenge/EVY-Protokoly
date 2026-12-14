@@ -17,9 +17,15 @@ export function parseProtocolCode(code: string | undefined): CodeInfo | undefine
 /** Jednotka šablóny (660/661) – z kódu protokolu; undefined = neurčená (platí pre všetky). */
 export const templateUnit = (t: Pick<Template, 'code'>) => parseProtocolCode(t.code)?.unit;
 
-/** Hodí sa šablóna pre súpravu daného radu? Šablóna aj súprava s rozpoznanou jednotkou sa musia zhodovať. */
+/**
+ * Rady s konštrukčne totožnými vozidlami: 661 má HV5, VV5 a HV6 rovnaké ako 660 (len bez VV6),
+ * preto protokoly 660.x platia aj pre súpravy 661.
+ */
+const UNIT_FAMILY: Record<string, string> = { '660': '660', '661': '660' };
+
+/** Hodí sa šablóna pre súpravu daného radu? Porovnáva sa rodina radov (660/661 sú jedna rodina). */
 export function fitsUnit(t: Pick<Template, 'code'>, setSeries: string | undefined): boolean {
   const unit = templateUnit(t);
   const series = /^(66[01])/.exec((setSeries || '').trim())?.[1];
-  return !unit || !series || unit === series;
+  return !unit || !series || UNIT_FAMILY[unit] === UNIT_FAMILY[series];
 }
