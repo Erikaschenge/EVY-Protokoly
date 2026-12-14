@@ -81,6 +81,7 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
           {can(user, 'template.manage') && <Link to="/templates">Správa protokolov</Link>}
           <Link to="/findings">Evidencia chýb</Link>
           {can(user, 'readiness.view') && <Link to="/readiness">Pripravenosť</Link>}
+          {can(user, 'catalog.manage') && <Link to="/catalog">Vozidlá a jednotky</Link>}
           {can(user, 'reports.export') && <Link to="/reports">Reporty</Link>}
           {can(user, 'users.manage') && <Link to="/users">Používatelia</Link>}
         </nav>
