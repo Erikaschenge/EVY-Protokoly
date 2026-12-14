@@ -1,5 +1,52 @@
 # CHANGELOG
 
+## v0.11.0-alpha.2
+- **Správa protokolov – hromadné úpravy vo všetkých stavoch**: zaškrtávanie protokolov aj v Aktívnych a Archíve,
+  „Vybrať všetky zobrazené“ (podľa záložky, kategórie a hľadania) a tlačidlá **Odstrániť vybrané**,
+  **Archivovať vybrané** (Aktívne), **Vrátiť medzi návrhy** (Archív), **Aktivovať vybrané** (Návrhy).
+  Odstránenie sa pýta raz so zoznamom; protokoly už pridané do súprav ostanú (majú vlastnú kópiu šablóny).
+
+## v0.11.0-alpha.1
+Zapracované pripomienky z testovania (jedna ucelená verzia).
+
+**Pracovné skupiny po bodoch (namiesto kódov profesií)**
+- Každý bod protokolu patrí pracovnej skupine – predvolene hlavnej, v editore ho možno prepnúť na ďalšiu skupinu
+  z hlavičky (pole „Skupina“ pri bode, „Skupina bodov kapitoly“ pre celú kapitolu, pri tabuľke pre všetky riadky aj po riadkoch).
+  Import: nový stĺpec „Skupina bodu“. Kódy profesií boli úplne odstránené (používatelia, editor, import).
+- Pracovník vypĺňa len body svojej skupiny; body inej skupiny vidí sivé a needitovateľné (dajú sa skryť).
+  Hlavný majster a administrátor môžu opraviť body ktorejkoľvek skupiny.
+- **Pridelenie po skupinách**: majster prideľuje za svoju skupinu; pracovník sa pridelí len k protokolom, kde má jeho
+  skupina body (hromadné pridelenie už nepriradí zámočníka k protokolu bez zámočníckych bodov). Dialóg ukazuje
+  „2309: Novák · 2321: chýba“. Majster skupiny, ktorej chýba pracovník, má úlohu „Nepridelené“.
+- Pracovník v súprave vidí a vypĺňa len protokoly, ktoré mu boli pridelené.
+
+**Potvrdzovanie vstupných protokolov majstrom**
+- Kategória má nastavenie „Schvaľuje: kontrolór TK / majster (bez TK)“ – mení ho len administrátor, názvy kategórií
+  ďalej spravuje TPV. Kategórie začínajúce „Vstup…“ majú predvolene majstra.
+- Protokol takejto kategórie ide po odovzdaní majstrovi skupiny (úloha „Potvrdiť vyplnené protokoly“), nie TK;
+  nemá výberovú kontrolu TK. V tlači „Protokol potvrdil (majster)“.
+
+**Číslo protokolu a hlásenia pri vozidle**
+- Zadáva ich PM/admin pri založení alebo úprave súpravy, pre každé vozidlo zvlášť (hlásenie povinné, číslo protokolu
+  nepovinné). Protokoly vozidla ich preberú; zmena pri vozidle sa prenesie do neuzatvorených protokolov.
+  Majster pri pridelení už nič nevypĺňa; číslo protokolu už nie je podmienkou uzatvorenia.
+
+**Výberová kontrola TK**
+- Potvrdiť ju môže len kontrolór TK (nie majster).
+- Príznak „výberová kontrola TK“ je viditeľný už v zozname protokolov súpravy a v dialógu pridelenia.
+
+**Ďalšie**
+- Jedna možnosť: možnosti možno označiť ako NOK („Znamená NOK“ v editore, stĺpec „NOK možnosti“ v importe) –
+  napr. „Nevyhovel“ sa vyhodnotí ako NOK. Pri vstupných protokoloch uzatvoreniu nebráni.
+- Tlač: dlhá tabuľka sa už nepresúva celá na ďalšiu stranu; menšie písmo v tele protokolu (hlavička bez zmeny);
+  stĺpce, ktoré sa pri danom type bodu nevypĺňajú (predpis, nameraná hodnota pri OK/NOK, výsledok pri texte), sa netlačia.
+- Moje úlohy: vyhľadávanie (napr. číslo nálepky chyby, kód protokolu) a zbaliteľné sekcie s počtami.
+- Správa protokolov: prepínač Aktívne / Návrhy / Archív; v Návrhoch hromadná aktivácia vybraných; po importe
+  sa zobrazia Návrhy.
+- Po odhlásení sa ďalší používateľ vždy dostane na úvodnú stránku (nie na stránku predchádzajúceho).
+- Rad 661 dostáva rovnaké protokoly 660.x ako 660 (vozidlá sú totožné); nová súprava 661 je bez VV6.
+- Reporty: filter „Kategória protokolov“ pre Excel (napr. len vstupné kontroly ako podklad pre zákazníka).
+
 ## v0.10.0-alpha.7
 - **Pripravenosť – súhrn podľa vozidla**: pri každom vozidle (a celej jednotke) počet nezačatých, rozpracovaných,
   na kontrole TK, na zopakovanie a uzatvorených protokolov – v Pripravenosti aj v paneli detailu súpravy.
