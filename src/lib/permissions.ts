@@ -23,6 +23,7 @@ export type Permission =
   | 'protocol.confirm'
   | 'set.manage'
   | 'set.delete'
+  | 'catalog.manage'
   | 'template.manage'
   | 'finding.create'
   | 'finding.fix'
@@ -48,6 +49,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'protocol.confirm': 'Potvrdzovať protokoly bez TK (napr. vstupné kontroly)',
   'set.manage': 'Zakladať a upravovať zákazky a súpravy',
   'set.delete': 'Odstraňovať zákazky',
+  'catalog.manage': 'Spravovať číselník typov vozidiel a jednotiek',
   'template.manage': 'Spravovať šablóny, sprievodky a balíky',
   'finding.create': 'Nahlasovať chyby',
   'finding.fix': 'Opravovať chyby (popis opravy, fotky)',
@@ -72,7 +74,7 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   foreman: FOREMAN,
   head_foreman: HEAD_FOREMAN,
   inspector: ['finding.create', 'finding.verify', 'protocol.approve', 'protocol.spotcheck', 'groups.all'],
-  project_manager: ['set.manage', 'set.delete', 'finding.create', 'reports.export', 'readiness.view', 'groups.all'],
+  project_manager: ['set.manage', 'set.delete', 'catalog.manage', 'finding.create', 'reports.export', 'readiness.view', 'groups.all'],
   tpv: [
     'protocol.add',
     'protocol.delete',

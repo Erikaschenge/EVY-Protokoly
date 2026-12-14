@@ -24,7 +24,7 @@ export function autoProtocols(
     existing.some((p) => p.templateId === t.id && (p.vehicleId || '') === (vehicleId || '') && (p.protocolType || 'Vstupný') === cat) ||
     out.some((x) => x.template.id === t.id && (x.vehicleId || '') === (vehicleId || '') && x.category.name === cat);
   const active = templates
-    .filter((t) => t.status === 'active' && fitsUnit(t, set.series))
+    .filter((t) => t.status === 'active' && fitsUnit(t, set))
     .sort((a, b) => a.code.localeCompare(b.code, 'sk'));
   for (const category of categories) {
     const inCat = active.filter((t) => t.categories?.includes(category.name));

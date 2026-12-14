@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import type { VehicleCatalog } from '../types';
+import { getCatalog, onCatalogChange } from './catalog';
 import { errorMessage } from './errors';
 
 export type AsyncState<T> = { loading: boolean; data?: T; error?: string; reload: () => void };
@@ -39,4 +41,9 @@ export function useAction() {
     }
   }, []);
   return { run, busy, error, setError };
+}
+
+/** Aktuálny číselník vozidiel a jednotiek; komponent sa prekreslí po jeho načítaní alebo uložení. */
+export function useCatalog(): VehicleCatalog {
+  return useSyncExternalStore(onCatalogChange, getCatalog, getCatalog);
 }
