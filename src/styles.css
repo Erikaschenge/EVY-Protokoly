@@ -379,3 +379,27 @@ p.notice.previewNote{padding:10px 14px;cursor:pointer}
 .vehicleGrid.detail .vpCounts{margin:6px 0 8px}
 .blockerDetails{margin-top:8px}.blockerDetails summary{cursor:pointer;font-weight:700;color:#a11d1d}
 .blockerGroup h4{margin:8px 0 2px;font-size:13px;color:#314657}
+
+/* Tlač: dlhé bloky sa delia po riadkoch, nadpis kapitoly drží s obsahom */
+@media print{.printBlock.long{break-inside:auto}.printSectionTitle{break-after:avoid}}
+.spotTag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:700;background:#fff3e0;color:#8a4b00;border:1px solid #f3c98b}
+.spotTag.done{background:#eaf6ee;color:#1f6b35;border-color:#a9d6b6}
+.nokOptions{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;margin-top:8px;padding:6px 10px}.nokOptions>span{font-weight:700;font-size:13px}
+/* Tlač: menšie písmo v tele dokumentu (hlavička ostáva) */
+.printPage .results:not(.headerTable){font-size:12px}.printPage .results td,.printPage .results th{padding:3px 5px}
+.printPage .printSectionTitle{font-size:13px}.printPage .verdictBox,.printPage .printNote{font-size:12px}
+@media print{.printPage .results:not(.headerTable){font-size:9.5pt}.printPage .printBlock .infoBlock{font-size:9pt}}
+.taskTools{display:flex;gap:10px;margin:10px 0 14px}.taskTools input{flex:1}
+details.taskSection>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}
+details.taskSection>summary::-webkit-details-marker{display:none}
+details.taskSection>summary::before{content:'▸';font-size:18px;color:#155d91;transition:transform .15s}
+details.taskSection[open]>summary::before{transform:rotate(90deg)}
+details.taskSection>summary h2{margin:10px 0}
+.pickBox{width:auto;margin-right:8px;vertical-align:middle}
+.groupPlan{display:flex;flex-wrap:wrap;gap:6px}
+.groupSlot{border:1px solid #a9d6b6;background:#eaf6ee;border-radius:8px;padding:2px 8px;font-size:13px}
+.groupSlot.missing{border-color:#f3c98b;background:#fff3e0}
+.groupSlot.other{opacity:.65}
+.fieldAnchor.foreign .field,.checkTable tr.foreign{opacity:.55}
+.fieldAnchor.foreign .field{background:#f4f4f4}
+.rowGroup{display:block;font-size:11px;color:#667;margin-top:2px}

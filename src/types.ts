@@ -94,8 +94,12 @@ export type FieldDef = {
   tableId?: string;
   /** Riadok tabuľky: hodnoty pevných stĺpcov podľa ID stĺpca */
   cells?: Record<string, string>;
-  /** Kód profesie (napr. E – elektrikár); pracovník s kódmi profesií vidí prednostne svoje body */
+  /** Pracovná skupina bodu (vypĺňa ho len pracovník tejto skupiny); prázdne = hlavná skupina šablóny */
+  groupId?: string;
+  /** Zastarané (v0.10): kód profesie – nahradila ho pracovná skupina bodu, ignoruje sa */
   profession?: string;
+  /** Pri „Jednej možnosti“: možnosti, ktoré znamenajú NOK (napr. „Nevyhovel“) */
+  nokOptions?: string[];
   /** Doplnené pri rozbalení bodov (fieldsFor) – definícia tabuľky riadku; neukladá sa */
   table?: TableDef;
 };
@@ -126,11 +130,13 @@ export type Template = {
 /** Kategória protokolu (druh): Vstupný, Výstupný, Oprava… */
 export type ProtocolCategory = {
   name: string;
+  /** Kto protokoly tejto kategórie schvaľuje: kontrolór TK (podľa šablóny) alebo majster (bez TK a výberovej kontroly) */
+  approver?: 'tk' | 'foreman';
   /** NOK v takomto protokole bráni odovzdaniu súpravy – skúška sa musí zopakovať bez NOK */
   nokNotAllowed?: boolean;
 };
 /** Pracovník, ktorému je protokol pridelený / ktorý vypĺňal body */
-export type PersonRef = { id: string; name: string; personalNumber?: string };
+export type PersonRef = { id: string; name: string; personalNumber?: string; /** za ktorú pracovnú skupinu je pridelený */ groupId?: string };
 
 export type VehicleIdentity = {
   id: string;
@@ -140,6 +146,9 @@ export type VehicleIdentity = {
   series: string;
   serialNumber: string;
   uic: string;
+  /** Číslo protokolu a č. hlásenia pre vozidlo – zadáva PM/admin, preberú ich protokoly vozidla */
+  protocolNumber?: string;
+  reportNumber?: string;
 };
 export type MeasuringDevice = { id: string; name: string; inventoryNumber: string };
 export type NdtItem = { method: string; result?: 'OK' | 'NOK'; note?: string };
@@ -208,6 +217,8 @@ export type ProtocolInstance = {
   assignedBy?: string;
   /** NOK v protokole tejto kategórie bráni odovzdaniu súpravy (prevzaté z kategórie pri vytvorení) */
   nokNotAllowed?: boolean;
+  /** Schvaľuje majster namiesto TK (prevzaté z kategórie pri vytvorení, napr. vstupné kontroly) */
+  approver?: 'tk' | 'foreman';
   /** Opakovaná skúška: ID pôvodného protokolu */
   repeatOf?: string;
   /** Pôvodný protokol bol nahradený opakovanou skúškou s týmto ID */
@@ -233,10 +244,15 @@ export type ProtocolSummary = {
   groupId?: string;
   /** Všetky skupiny protokolu (hlavná + ďalšie profesie) */
   groupIds?: string[];
-  approval?: ApprovalMode;
-  /** Mená a ID pridelených pracovníkov */
+  /** Schvaľovanie: podľa šablóny (TK), alebo „foreman“ = potvrdzuje majster */
+  approval?: ApprovalMode | 'foreman';
+  /** Mená a ID pridelených pracovníkov (so skupinou) */
   assignees?: PersonRef[];
+  /** Pracovné skupiny, ktoré majú v protokole body */
+  pointGroups?: string[];
   nokNotAllowed?: boolean;
+  /** Výberová kontrola TK: vylosovaná (pending) / potvrdená (done) */
+  spotCheck?: 'pending' | 'done';
   repeatOf?: string;
   repeatedBy?: string;
   /** Protokol bol vrátený kontrolórom a čaká na doplnenie */
@@ -331,8 +347,6 @@ export type AppUser = {
   personalNumber?: string;
   /** Pracovné skupiny používateľa; bez skupiny vidí všetko */
   groupIds?: string[];
-  /** Kódy profesií (napr. E, Z) – pracovník vidí prednostne body svojej profesie */
-  professions?: string[];
   createdAt: string;
   updatedAt: string;
 };
