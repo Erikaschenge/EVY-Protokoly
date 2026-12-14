@@ -5,9 +5,10 @@ import { ErrorBox, Notice, TEMPLATE_STATUS_LABEL } from '../components/ui';
 import { useAction, useAsync } from '../lib/hooks';
 import { uid, now } from '../lib/ids';
 import { APPROVAL_LABEL } from '../lib/labels';
-import { requirePermission } from '../lib/session';
+import { requirePermission, useSession } from '../lib/session';
 import { parseProtocolCode } from '../lib/protocolCode';
-import { categoryRepo, DEFAULT_CATEGORIES, groupRepo, packageRepo, templateRepo } from '../repository';
+import { validateTemplate } from '../lib/protocolLogic';
+import { categoryApprover, categoryRepo, DEFAULT_CATEGORIES, groupRepo, packageRepo, templateRepo } from '../repository';
 import { importProtocolWorkbook } from '../services/protocolImport';
 import type { ProtocolCategory, Template } from '../types';
 
@@ -15,13 +16,17 @@ import type { ProtocolCategory, Template } from '../types';
 function CategoryEditor({ items, close, saved }: { items: ProtocolCategory[]; close: () => void; saved: () => void }) {
   const [list, setList] = useState(items);
   const action = useAction();
+  // Kto protokoly kategórie schvaľuje, nastavuje len administrátor; názvy a poradie spravuje TPV.
+  const isAdmin = useSession()?.role === 'admin';
   const patch = (i: number, p: Partial<ProtocolCategory>) => setList(list.map((c, j) => (j === i ? { ...c, ...p } : c)));
   return (
     <section className="form categoryEditor">
       <h2>Kategórie protokolov</h2>
       <p className="subjectLine">
         Kategória sa vyberá pri pridaní protokolu k vozidlu (napr. vstupná a výstupná skúška toho istého protokolu). Príznak „NOK neprípustný“ znamená, že
-        protokol s NOK bráni odovzdaniu súpravy, kým sa skúška nezopakuje bez NOK. Premenovanie kategórie nezmení už vytvorené protokoly.
+        protokol s NOK bráni odovzdaniu súpravy, kým sa skúška nezopakuje bez NOK. „Schvaľuje“ určuje, kto vyplnený protokol potvrdí: kontrolór TK
+        (podľa šablóny, s výberovou kontrolou), alebo majster (bez TK – napr. vstupné kontroly ako podklad pre PM); mení ho len administrátor.
+        Premenovanie kategórie nezmení už vytvorené protokoly.
       </p>
       <ErrorBox message={action.error} onClose={() => action.setError('')} />
       {list.map((c, i) => (
@@ -29,6 +34,17 @@ function CategoryEditor({ items, close, saved }: { items: ProtocolCategory[]; cl
           <input aria-label="Názov kategórie" value={c.name} onChange={(e) => patch(i, { name: e.target.value })} />
           <label className="check">
             <input type="checkbox" checked={!!c.nokNotAllowed} onChange={(e) => patch(i, { nokNotAllowed: e.target.checked })} /> NOK neprípustný
+          </label>
+          <label className="inlineLabel" title={isAdmin ? undefined : 'Mení len administrátor'}>
+            Schvaľuje
+            <select
+              value={categoryApprover(c)}
+              disabled={!isAdmin}
+              onChange={(e) => patch(i, { approver: e.target.value as 'tk' | 'foreman' })}
+            >
+              <option value="tk">kontrolór TK</option>
+              <option value="foreman">majster (bez TK)</option>
+            </select>
           </label>
           <button type="button" className="secondary small" disabled={i === 0} onClick={() => setList([...list.slice(0, i - 1), list[i], list[i - 1], ...list.slice(i + 1)])}>
             ↑
@@ -74,6 +90,9 @@ export function TemplateList() {
   const cats = useAsync(() => categoryRepo.list(), []);
   const categories = cats.data || DEFAULT_CATEGORIES;
   const [importMessage, setImportMessage] = useState('');
+  // Stav šablón: aktívne / návrhy / archív – nemiešajú sa v jednom zozname.
+  const [statusF, setStatusF] = useState<Template['status']>('active');
+  const [picked, setPicked] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const action = useAction();
   const ts = data.data?.[0] || [];
@@ -123,6 +142,8 @@ export function TemplateList() {
         if (inputRef.current) inputRef.current.value = '';
         data.reload();
       }
+      // Naimportované protokoly sú návrhy – zobraziť ich.
+      if (ok.length) setStatusF('draft');
       setImportMessage(
         [
           `Importované ako návrh: ${ok.length} z ${files.length}`,
@@ -139,7 +160,9 @@ export function TemplateList() {
     t.header.subjectType === 'vehicle_unit' || t.vehicleSeries === 'UNIT' ? 'Celá jednotka' : t.vehicleSeries === 'ALL' || !t.vehicleSeries ? 'Všetky vozidlá' : t.vehicleSeries;
   const VEHICLE_ORDER = ['HV5', 'VV5', 'VV6', 'HV6', 'Celá jednotka', 'Všetky vozidlá'];
   const autoKey = (t: Template) => `${unitOf(t)}|${vehicleOf(t)}`;
-  const autoTabs = [...new Set(ts.map(autoKey))].sort((a, b) => {
+  const byStatus = ts.filter((t) => t.status === statusF);
+  const statusCount = (s: Template['status']) => ts.filter((t) => t.status === s).length;
+  const autoTabs = [...new Set(byStatus.map(autoKey))].sort((a, b) => {
     const [ua, va] = a.split('|');
     const [ub, vb] = b.split('|');
     return ua.localeCompare(ub) || (VEHICLE_ORDER.indexOf(va) + 1 || 99) - (VEHICLE_ORDER.indexOf(vb) + 1 || 99);
@@ -151,27 +174,77 @@ export function TemplateList() {
   const visible = selected
     ? [...selected.items]
         .sort((a, b) => a.order - b.order)
-        .map((i) => ts.find((t) => t.id === i.templateId))
+        .map((i) => byStatus.find((t) => t.id === i.templateId))
         .filter((x): x is Template => Boolean(x))
     : active.startsWith('auto:')
-      ? ts.filter((t) => autoKey(t) === active.slice(5))
-      : ts;
+      ? byStatus.filter((t) => autoKey(t) === active.slice(5))
+      : byStatus;
   const q = query.trim().toLowerCase();
   const inCat = (t: Template, c: string) => (c === '-' ? !t.categories?.length : !t.categories?.length || t.categories.includes(c));
   const shown = visible
     .filter((t) => (!cat || inCat(t, cat)) && (!q || `${t.code} ${t.name}`.toLowerCase().includes(q)))
     .sort((a, b) => unitOf(a).localeCompare(unitOf(b)) || VEHICLE_ORDER.indexOf(vehicleOf(a)) - VEHICLE_ORDER.indexOf(vehicleOf(b)) || a.code.localeCompare(b.code, 'sk'));
+  // Hromadné úpravy platia len pre vybrané a práve zobrazené protokoly (podľa záložky, kategórie a hľadania).
+  const pickedShown = shown.filter((t) => picked.includes(t.id));
+  const activatePicked = () =>
+    action.run(async () => {
+      const user = requirePermission('template.manage');
+      const list = pickedShown;
+      if (!window.confirm(`Aktivovať ${list.length} protokolov? Aktívne protokoly sa budú ponúkať pri pridávaní do súprav.`)) return;
+      const ok: string[] = [];
+      const bad: string[] = [];
+      for (const t of list) {
+        const errors = validateTemplate(t);
+        if (errors.length) bad.push(`✗ ${t.code}: ${errors[0]}`);
+        else {
+          await templateRepo.save({ ...t, status: 'active' }, user.name);
+          ok.push(t.code);
+        }
+      }
+      setPicked([]);
+      setImportMessage([`Aktivované: ${ok.length} z ${list.length}`, ...bad].join('\n'));
+      data.reload();
+    });
+  const setStatusPicked = (status: Template['status']) =>
+    action.run(async () => {
+      const user = requirePermission('template.manage');
+      const list = pickedShown;
+      const what = status === 'archived' ? 'Archivovať' : 'Vrátiť medzi návrhy';
+      if (!window.confirm(`${what} ${list.length} protokolov?${status === 'archived' ? ' Archivované sa nebudú ponúkať pri pridávaní do súprav.' : ''}`)) return;
+      for (const t of list) await templateRepo.save({ ...t, status }, user.name);
+      setPicked([]);
+      setImportMessage(`${status === 'archived' ? 'Archivované' : 'Vrátené medzi návrhy'}: ${list.length}`);
+      data.reload();
+    });
+  const removePicked = () =>
+    action.run(async () => {
+      requirePermission('template.manage');
+      const list = pickedShown;
+      const sample = list.slice(0, 8).map((t) => `• ${t.code} ${t.name}`);
+      const inPacks = packs.filter((pk) => pk.items.some((i) => list.some((t) => t.id === i.templateId)));
+      const ok = window.confirm(
+        `Natrvalo odstrániť ${list.length} protokolov?\n\n${sample.join('\n')}${list.length > 8 ? `\n… a ďalších ${list.length - 8}` : ''}\n\n` +
+          'Protokoly už pridané do súprav ostanú zachované (majú vlastnú kópiu). ' +
+          (inPacks.length ? `Z ručných balíkov (${inPacks.map((x) => x.code).join(', ')}) sa tieto protokoly pri zakladaní súpravy vynechajú. ` : '') +
+          'Operáciu nemožno vrátiť späť.',
+      );
+      if (!ok) return;
+      await templateRepo.removeMany(list.map((t) => t.id));
+      setPicked([]);
+      setImportMessage(`Odstránené: ${list.length} protokolov.`);
+      data.reload();
+    });
   const groupKey = (t: Template) => `${unitOf(t) === 'Iné' ? 'Bez jednotky v kóde' : `Jednotka ${unitOf(t)}`} › ${vehicleOf(t)}`;
 
   return (
     <Shell title="Správa protokolov">
       <div className="protocolTabs">
         <button type="button" className={active === 'all' ? 'active' : ''} onClick={() => setActive('all')}>
-          Všetky protokoly ({ts.length})
+          Všetky protokoly ({byStatus.length})
         </button>
         {autoTabs.map((k) => (
           <button type="button" key={k} className={active === `auto:${k}` ? 'active' : ''} onClick={() => setActive(`auto:${k}`)} title="Automaticky podľa kódu protokolu">
-            {autoLabel(k)} ({ts.filter((t) => autoKey(t) === k).length})
+            {autoLabel(k)} ({byStatus.filter((t) => autoKey(t) === k).length})
           </button>
         ))}
         {packs.length > 0 && <span className="tabDivider">Ručné balíky:</span>}
@@ -253,7 +326,61 @@ export function TemplateList() {
         />
       )}
       <div className="categoryFilter">
+        <div className="chips statusChips">
+          <b>Stav:</b>
+          {(['active', 'draft', 'archived'] as const).map((st) => (
+            <button
+              type="button"
+              key={st}
+              className={statusF === st ? 'active' : ''}
+              onClick={() => {
+                setStatusF(st);
+                setPicked([]);
+              }}
+            >
+              {st === 'active' ? 'Aktívne' : st === 'draft' ? 'Návrhy' : 'Archív'} ({statusCount(st)})
+            </button>
+          ))}
+        </div>
         <input placeholder="Hľadať kód alebo názov protokolu" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {shown.length > 0 && (
+          <div className="assignBar">
+            <span>
+              {pickedShown.length
+                ? `Vybrané: ${pickedShown.length}`
+                : statusF === 'draft'
+                  ? 'Návrhy na aktiváciu alebo odstránenie označte zaškrtnutím.'
+                  : 'Protokoly na hromadnú úpravu označte zaškrtnutím.'}
+            </span>
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => setPicked(pickedShown.length === shown.length ? [] : shown.map((t) => t.id))}
+            >
+              {pickedShown.length === shown.length ? 'Zrušiť výber' : `Vybrať všetky zobrazené (${shown.length})`}
+            </button>
+            {pickedShown.length > 0 && statusF === 'draft' && (
+              <button type="button" disabled={action.busy} onClick={activatePicked}>
+                Aktivovať vybrané ({pickedShown.length})
+              </button>
+            )}
+            {pickedShown.length > 0 && statusF === 'active' && (
+              <button type="button" className="secondary" disabled={action.busy} onClick={() => setStatusPicked('archived')}>
+                Archivovať vybrané ({pickedShown.length})
+              </button>
+            )}
+            {pickedShown.length > 0 && statusF === 'archived' && (
+              <button type="button" className="secondary" disabled={action.busy} onClick={() => setStatusPicked('draft')}>
+                Vrátiť medzi návrhy ({pickedShown.length})
+              </button>
+            )}
+            {pickedShown.length > 0 && (
+              <button type="button" className="danger" disabled={action.busy} onClick={removePicked}>
+                Odstrániť vybrané ({pickedShown.length})
+              </button>
+            )}
+          </div>
+        )}
         <div className="chips">
           <b>Kategória:</b>
           <button type="button" className={!cat ? 'active' : ''} onClick={() => setCat('')}>
@@ -279,6 +406,13 @@ export function TemplateList() {
         <div className="templateRow">
           <div>
             <strong>
+              <input
+                type="checkbox"
+                className="pickBox"
+                aria-label={`Vybrať ${t.code}`}
+                checked={picked.includes(t.id)}
+                onChange={(e) => setPicked(e.target.checked ? [...picked, t.id] : picked.filter((x) => x !== t.id))}
+              />
               {t.code} • {t.name}
             </strong>
             <span>

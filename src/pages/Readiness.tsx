@@ -27,7 +27,7 @@ export function ProgressCounts({ p }: { p: VehicleProgress }) {
     <span className="vpCounts">
       {p.notStarted > 0 && <span className="vpc ns" title="Nezačaté">{p.notStarted} nezačatých</span>}
       {p.inProgress > 0 && <span className="vpc ip" title="Rozpracované">{p.inProgress} rozprac.</span>}
-      {p.review > 0 && <span className="vpc rv" title="Na kontrole TK">{p.review} na kontrole TK</span>}
+      {p.review > 0 && <span className="vpc rv" title="Odovzdané na kontrolu (TK alebo majster)">{p.review} na kontrole</span>}
       {p.repeat > 0 && <span className="vpc rp" title="Uzatvorené s NOK – treba zopakovať">{p.repeat} zopakovať</span>}
       <span className="vpc cl" title="Uzatvorené">
         {p.closed}/{p.total} uzatv.

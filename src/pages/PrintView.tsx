@@ -3,7 +3,7 @@ import { InfoBlock } from '../components/RichText';
 import { ErrorBox, Notice, NotFound } from '../components/ui';
 import { toBlocks } from '../lib/blocks';
 import { useAsync } from '../lib/hooks';
-import { cellText, columnHeader, displayValue, fieldsFor, isInfoTable, isInputColumn, isRecordTable, performersOf, protocolGroups, ruleText } from '../lib/protocolLogic';
+import { cellText, columnHeader, displayValue, evaluates, fieldsFor, isInfoTable, isInputColumn, isRecordTable, performersOf, protocolGroups, ruleText } from '../lib/protocolLogic';
 import { groupRepo, protocolRepo, trainsetRepo } from '../repository';
 import type { ReactNode } from 'react';
 import type { Answer, FieldDef, ProtocolInstance, Signature, TableDef, Template, Trainset, WorkGroup } from '../types';
@@ -25,16 +25,23 @@ const noteText = (a?: Answer) => `${a?.note || ''}${a?.photos?.length ? `${a?.no
 const resultText = (a?: Answer) => (a?.result === 'NA' ? 'N/A' : a?.result || '');
 
 function GenericTable({ fields, t, p, start, pn }: { fields: FieldDef[]; t: Template; p: ProtocolInstance; start: number; pn: boolean }) {
+  // Stĺpce podľa toho, aké body blok obsahuje (nie podľa vyplnených hodnôt) – bez prázdnych stĺpcov,
+  // napr. vizuálna kontrola len s OK/NOK má Por. | Kontrolný bod | Výsledok | Poznámka.
+  const points = t.header.approval === 'points';
+  const showRule = fields.some((f) => ruleText(f));
+  const showValue = fields.some((f) => f.type !== 'ok_nok');
+  const showResult = fields.some((f) => evaluates(f) || f.allowNA || (points && f.inspectionPoint));
+  const showNote = showResult || fields.some((f) => f.photoMode === 'always' || f.photoMode === 'optional');
   return (
     <table className="results">
       <thead>
         <tr>
           <th>Por.</th>
           <th>Kontrolný bod</th>
-          <th>Predpis</th>
-          <th>Nameraná hodnota / zistenie</th>
-          <th>Výsledok</th>
-          <th>Poznámka</th>
+          {showRule && <th>Predpis</th>}
+          {showValue && <th>Nameraná hodnota / zistenie</th>}
+          {showResult && <th>Výsledok</th>}
+          {showNote && <th>Poznámka</th>}
           {pn && <th>Os. č.</th>}
         </tr>
       </thead>
@@ -46,13 +53,15 @@ function GenericTable({ fields, t, p, start, pn }: { fields: FieldDef[]; t: Temp
             <tr key={f.id} className={a?.result === 'NOK' ? 'nokRow' : ''}>
               <td>{f.displayNumber || start + i + 1}</td>
               <td>{f.label}</td>
-              <td>{ruleText(f).replace(/^Predpis: /, '')}</td>
-              <td>{f.type === 'ok_nok' ? '' : displayValue(f, a)}</td>
-              <td className="resultCell">
-                {resultText(a)}
-                {t.header.approval === 'points' && f.inspectionPoint && <small className="tkMark">{tk ? `TK ✓ ${tk.by}` : 'TK – nepotvrdené'}</small>}
-              </td>
-              <td>{noteText(a)}</td>
+              {showRule && <td>{ruleText(f).replace(/^Predpis: /, '')}</td>}
+              {showValue && <td>{f.type === 'ok_nok' ? '' : displayValue(f, a)}</td>}
+              {showResult && (
+                <td className="resultCell">
+                  {resultText(a)}
+                  {points && f.inspectionPoint && <small className="tkMark">{tk ? `TK ✓ ${tk.by}` : 'TK – nepotvrdené'}</small>}
+                </td>
+              )}
+              {showNote && <td>{noteText(a)}</td>}
               {pn && <td className="pnCell">{a?.updatedByPn || ''}</td>}
             </tr>
           );
@@ -180,8 +189,10 @@ export function PrintDocument({ s, p, groups, actions }: { s: Trainset; p: Proto
   const performers = p.performers?.length ? p.performers : performersOf(p);
   // Stĺpec „Os. č.“ pri bodoch, ak protokol vypĺňalo viac pracovníkov.
   const showPn = performers.length > 1;
-  const approval = t.header.approval || 'none';
-  const spotPercent = t.header.spotCheckPercent || 0;
+  // Kategória bez TK (napr. vstupné kontroly): protokol potvrdzuje majster, bez výberovej kontroly.
+  const byForeman = p.approver === 'foreman';
+  const approval = byForeman ? 'protocol' : t.header.approval || 'none';
+  const spotPercent = byForeman ? 0 : t.header.spotCheckPercent || 0;
   const groupName = (protocolGroups(t) || [])
     .map((id) => groups.find((g) => g.id === id)?.name)
     .filter(Boolean)
@@ -296,8 +307,11 @@ export function PrintDocument({ s, p, groups, actions }: { s: Trainset; p: Proto
             body = <GenericTable fields={g.fields} t={t} p={p} start={counter} pn={showPn} />;
             counter += g.fields.length;
           }
+          // Krátky blok sa cez zlom strany nedelí; dlhý (napr. tabuľka so 60 riadkami) sa delí po riadkoch,
+          // inak by ho prehliadač celý presunul na ďalšiu stranu a prvá strana by ostala prázdna.
+          const size = g.kind === 'table' ? g.rows.length : g.kind === 'fields' ? g.fields.length : 1;
           return (
-            <div key={i} className="printBlock">
+            <div key={i} className={`printBlock${size > 12 ? ' long' : ''}`}>
               {heading}
               {body}
             </div>
@@ -316,7 +330,7 @@ export function PrintDocument({ s, p, groups, actions }: { s: Trainset; p: Proto
           <tr>
             <th>Skúšku vykonal a vyhodnotil{groupName ? ` (${groupName})` : ''}</th>
             {spotPercent > 0 && <th>Skúšku kontroloval (výberová kontrola {spotPercent} %)</th>}
-            {approval !== 'none' && <th>Doklad kontroloval (TK)</th>}
+            {approval !== 'none' && <th>{byForeman ? 'Protokol potvrdil (majster)' : 'Doklad kontroloval (TK)'}</th>}
           </tr>
         </thead>
         <tbody>

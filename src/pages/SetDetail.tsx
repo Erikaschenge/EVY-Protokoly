@@ -8,9 +8,9 @@ import { inMyGroups } from '../lib/permissions';
 import { progressByVehicle, readiness } from '../lib/readiness';
 import { requirePermission, useCan, useSession } from '../lib/session';
 import { ProgressCounts, ReadinessPanel } from './Readiness';
-import { categoryRepo, DEFAULT_CATEGORIES, findingRepo, newProtocol, protocolRepo, templateRepo, trainsetRepo } from '../repository';
+import { categoryRepo, DEFAULT_CATEGORIES, findingRepo, newProtocol, protocolRepo, templateRepo, trainsetRepo, vehicleNumbers } from '../repository';
 import { AssignDialog } from '../components/AssignDialog';
-import { nokBlocks, protocolGroups } from '../lib/protocolLogic';
+import { isAssignedTo, nokBlocks, protocolGroups, unassignedGroups } from '../lib/protocolLogic';
 import { fitsUnit } from '../lib/protocolCode';
 import { autoProtocols } from '../lib/autoPackage';
 import type { ProtocolSummary, Template, Trainset, TrainsetMeta, VehicleIdentity } from '../types';
@@ -78,12 +78,20 @@ function ProtocolList({
           <span>
             {p.templateName}
             {p.protocolNumber && <small> • č. {p.protocolNumber}</small>}
+            {p.spotCheck && (
+              <small className={`spotTag${p.spotCheck === 'done' ? ' done' : ''}`}>
+                {p.spotCheck === 'done' ? 'výberová kontrola TK ✓' : 'výberová kontrola TK'}
+              </small>
+            )}
             {p.nok > 0 && <small className="warn"> • {p.nok} NOK</small>}
             {p.repeatOf && <small> • opakovaná skúška</small>}
             {p.repeatedBy && <small> • nahradený opakovanou skúškou</small>}
             {nokBlocks(p) && p.status === 'closed' && <small className="warn"> • treba zopakovať</small>}
             <small className="assignees">
               {p.assignees?.length ? `👤 ${p.assignees.map((a) => a.name).join(', ')}` : p.status !== 'closed' ? 'nepridelený' : ''}
+              {!!p.assignees?.length && p.status !== 'closed' && unassignedGroups(p).length > 0 && (
+                <span className="warn"> • chýba pracovník ďalšej skupiny</span>
+              )}
             </small>
           </span>
           <Status value={p.status} />
@@ -175,7 +183,9 @@ export function SetDetail() {
   };
   const available = forSubject.filter((t) => !assigned(t));
   const selectedTemplate = available.find((t) => t.id === templateId) || available[0];
-  const index = allProtocols.filter((p) => inMyGroups(me, p.groupIds || p.groupId));
+  // Pracovník vidí len protokoly, ktoré mu pridelil majster; ostatní protokoly svojich skupín.
+  const onlyAssigned = me?.role === 'worker';
+  const index = allProtocols.filter((p) => (onlyAssigned ? isAssignedTo(p, me.id) : inMyGroups(me, p.groupIds || p.groupId)));
   const hiddenCount = allProtocols.length - index.length;
   const byVehicle = (vid: string) => index.filter((p) => p.vehicleId === vid);
   const unit = index.filter((p) => !p.vehicleId || !s.vehicles.some((v) => v.id === p.vehicleId));
@@ -221,7 +231,9 @@ export function SetDetail() {
         throw new Error(`Protokol ${selectedTemplate.code} (${currentCategory.name}) je už k tomuto predmetu pridelený.`);
       }
       const order = Math.max(0, ...allProtocols.map((p) => p.order)) + 1;
-      await protocolRepo.add(s.id, [newProtocol(s.id, selectedTemplate, vid, order, user.name, { category: currentCategory })]);
+      await protocolRepo.add(s.id, [
+        newProtocol(s.id, selectedTemplate, vid, order, user.name, { category: currentCategory, numbers: vehicleNumbers(s, vid) }),
+      ]);
       setTemplateId('');
       set.reload();
     });
@@ -238,7 +250,9 @@ export function SetDetail() {
       let order = Math.max(0, ...Object.values(fresh?.protocolIndex || {}).map((p) => p.order));
       await protocolRepo.add(
         s.id,
-        items.map((a) => newProtocol(s.id, a.template, a.vehicleId, ++order, user.name, { category: a.category })),
+        items.map((a) =>
+          newProtocol(s.id, a.template, a.vehicleId, ++order, user.name, { category: a.category, numbers: vehicleNumbers(fresh || s, a.vehicleId) }),
+        ),
       );
       set.reload();
     });
@@ -273,6 +287,17 @@ export function SetDetail() {
         if (p) await protocolRepo.remove(p);
       }
       await trainsetRepo.updateMeta(s.id, draft);
+      // Zmenené číslo hlásenia / protokolu vozidla sa prenesie do jeho neuzatvorených protokolov.
+      for (const v of draft.vehicles) {
+        const old = s.vehicles.find((x) => x.id === v.id);
+        if (!old) continue;
+        const changed: { protocolNumber?: string; reportNumber?: string } = {};
+        if ((v.protocolNumber || '') !== (old.protocolNumber || '')) changed.protocolNumber = v.protocolNumber || '';
+        if ((v.reportNumber || '') !== (old.reportNumber || '')) changed.reportNumber = v.reportNumber || '';
+        if (!Object.keys(changed).length) continue;
+        const ids = allProtocols.filter((p) => p.vehicleId === v.id && p.status !== 'closed').map((p) => p.id);
+        if (ids.length) await protocolRepo.setNumbers(s.id, ids, changed);
+      }
       setDraft(undefined);
       set.reload();
     });
@@ -477,7 +502,10 @@ export function SetDetail() {
           )}
         </div>
       )}
-      {hiddenCount > 0 && <Notice>Zobrazené sú protokoly vašej pracovnej skupiny. Ďalších {hiddenCount} protokolov patrí iným skupinám.</Notice>}
+      {onlyAssigned && !index.length && <Notice>V tejto súprave vám zatiaľ nebol pridelený žiadny protokol. Prideľuje ich majster.</Notice>}
+      {!onlyAssigned && hiddenCount > 0 && (
+        <Notice>Zobrazené sú protokoly vašej pracovnej skupiny. Ďalších {hiddenCount} protokolov patrí iným skupinám.</Notice>
+      )}
       <h2>Vozidlá súpravy</h2>
       <div className="vehicleGrid detail">
         {list.map((v) => (
@@ -508,6 +536,14 @@ export function SetDetail() {
                   UIC
                   <input value={v.uic} onChange={(e) => patchVehicle(v.id, { uic: e.target.value })} />
                 </label>
+                <label>
+                  Číslo hlásenia
+                  <input value={v.reportNumber || ''} onChange={(e) => patchVehicle(v.id, { reportNumber: e.target.value })} />
+                </label>
+                <label>
+                  Číslo protokolu <small>(nepovinné)</small>
+                  <input value={v.protocolNumber || ''} onChange={(e) => patchVehicle(v.id, { protocolNumber: e.target.value })} />
+                </label>
                 <button
                   type="button"
                   className="danger"
@@ -532,6 +568,15 @@ export function SetDetail() {
                 </p>
                 <p>
                   UIC: <b>{v.uic}</b>
+                </p>
+                <p>
+                  Hlásenie č.: <b>{v.reportNumber || '—'}</b>
+                  {v.protocolNumber ? (
+                    <>
+                      {' '}
+                      • Protokol č.: <b>{v.protocolNumber}</b>
+                    </>
+                  ) : null}
                 </p>
                 {progress.find((x) => x.vehicleId === v.id) && <ProgressCounts p={progress.find((x) => x.vehicleId === v.id)!} />}
                 <ProtocolList items={byVehicle(v.id)} {...listProps} />

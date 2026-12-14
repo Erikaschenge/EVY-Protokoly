@@ -7,7 +7,7 @@ import { FINDING_STATUS_LABEL, isFindingDone } from '../lib/labels';
 import { daysOpen, findingRows, findingSummaryRows, nokRows, protocolRows, type ReportRow } from '../lib/reports';
 import { findingRepo, protocolRepo, trainsetRepo } from '../repository';
 import { downloadWorkbook, todayStamp } from '../services/reportExport';
-import type { Finding, ProtocolInstance, Trainset } from '../types';
+import type { Finding, Trainset } from '../types';
 
 export function ReportsPage() {
   return (
@@ -30,14 +30,17 @@ function ReportsContent() {
   const [to, setTo] = useState('');
   const [status, setStatus] = useState('all');
   const [vehicleId, setVehicleId] = useState('all');
+  // Kategória protokolov (napr. vstupné kontroly ako podklad pre zákazníka) – len pre report protokolov.
+  const [category, setCategory] = useState('all');
   const sets: Trainset[] = data.data?.[0] || [];
   const allFindings: Finding[] = data.data?.[1] || [];
 
   const chosenSets = setId === 'all' ? sets : sets.filter((s) => s.id === setId);
   const singleSet = setId === 'all' ? undefined : chosenSets[0];
   const vehicleFilter = singleSet ? vehicleId : 'all';
-  const includeProtocol = (p: Pick<ProtocolInstance, 'vehicleId'>) =>
-    vehicleFilter === 'all' || (vehicleFilter === 'unit' ? !p.vehicleId : p.vehicleId === vehicleFilter);
+  const includeProtocol = (p: { vehicleId?: string; protocolType?: string }) =>
+    (vehicleFilter === 'all' || (vehicleFilter === 'unit' ? !p.vehicleId : p.vehicleId === vehicleFilter)) &&
+    (category === 'all' || (p.protocolType || '') === category);
   const vehicleLabel =
     vehicleFilter === 'all' ? '' : vehicleFilter === 'unit' ? '-jednotka' : `-${singleSet?.vehicles.find((v) => v.id === vehicleFilter)?.roleCode || 'vozidlo'}`;
   const findings = allFindings.filter(
@@ -51,6 +54,8 @@ function ReportsContent() {
   const done = findings.filter((f) => isFindingDone(f.status));
   const avgDays = done.length ? Math.round((done.reduce((n, f) => n + daysOpen(f), 0) / done.length) * 10) / 10 : 0;
   const protocols = chosenSets.flatMap((s) => Object.values(s.protocolIndex)).filter(includeProtocol);
+  const categoryNames = [...new Set(chosenSets.flatMap((s) => Object.values(s.protocolIndex).map((p) => p.protocolType || '')).filter(Boolean))].sort();
+  const categoryLabel = category === 'all' ? '' : `-${category.replace(/[^\p{L}\d.-]+/gu, '_')}`;
   const setLabel = setId === 'all' ? 'vsetky' : (sets.find((s) => s.id === setId)?.name || 'suprava').replace(/[^\w.-]+/g, '_');
 
   const exportFindings = () =>
@@ -70,7 +75,7 @@ function ReportsContent() {
         all.push(...protocolRows(s, list.filter(includeProtocol)));
         noks.push(...nokRows(s, list, includeProtocol));
       }
-      downloadWorkbook(`EVY-protokoly-${setLabel}${vehicleLabel}-${todayStamp()}.xlsx`, [
+      downloadWorkbook(`EVY-protokoly-${setLabel}${vehicleLabel}${categoryLabel}-${todayStamp()}.xlsx`, [
         { name: 'Protokoly', rows: all },
         { name: 'Nezhody NOK', rows: noks },
       ]);
@@ -179,6 +184,20 @@ function ReportsContent() {
             <span>nezhôd spolu</span>
           </div>
         </div>
+        <label className="inlineLabel">
+          Kategória protokolov
+          <select value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="all">Všetky kategórie</option>
+            {categoryNames.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p>
+          Napr. pre podklad pre zákazníka vyberte kategóriu vstupných kontrol – v Exceli budú len jej protokoly a ich nezhody (NOK).
+        </p>
         <p>
           Excel obsahuje prehľad protokolov a zoznam všetkých nezhôd (NOK) s predpisom, hodnotou, popisom a odkazmi na fotky. Pri nezhodách zo
           vstupného protokolu je uvedené, či sa podľa výstupného protokolu vyriešili. Filter dátumu a stavu sa na protokoly nevzťahuje.

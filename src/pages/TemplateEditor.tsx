@@ -40,6 +40,7 @@ import type {
   TableDef,
   Template,
   TemplateStatus,
+  WorkGroup,
 } from '../types';
 
 const TYPE_LABEL: Record<FieldType, string> = {
@@ -261,27 +262,49 @@ function MoveToChapter({ current, ctl }: { current: string; ctl: ItemControls })
 }
 
 /** Názov kapitoly – uloží sa po opustení poľa alebo Enter (počas písania sa kapitola nepremenúva). */
-/** Kód profesie kapitoly: spoločný kód všetkých bodov kapitoly; „zmiešané“, ak sa líšia. */
-function chapterProfession(t: Template, ch: string): string {
-  const codes = [...new Set(t.fields.filter((f) => f.section === ch).map((f) => f.profession || ''))];
-  return codes.length === 1 ? codes[0] : codes.length > 1 ? 'zmiešané' : '';
+/** Skupiny, ktorým možno prideliť body: hlavná + ďalšie skupiny z hlavičky. */
+function pointGroupChoices(t: Template, groups: WorkGroup[]) {
+  const ids = [t.groupId, ...(t.extraGroupIds || [])].filter((x): x is string => !!x);
+  return ids.map((id) => ({ id, name: groups.find((g) => g.id === id)?.name || id, main: id === t.groupId }));
 }
 
-function ChapterProfession({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
-  const [v, setV] = useState(value);
-  useEffect(() => setV(value), [value]);
+/** Výber pracovnej skupiny bodu (prázdne = hlavná skupina). „mixed“ = body sa líšia. */
+function GroupSelect({
+  t,
+  groups,
+  value,
+  onChange,
+  label = 'Skupina',
+}: {
+  t: Template;
+  groups: WorkGroup[];
+  value: string | undefined | 'mixed';
+  onChange: (groupId: string | undefined) => void;
+  label?: string;
+}) {
+  const choices = pointGroupChoices(t, groups);
+  if (!t.extraGroupIds?.length || choices.length < 2) return null;
+  const current = value === 'mixed' ? 'mixed' : value && value !== t.groupId ? value : t.groupId || '';
   return (
-    <label className="inlineLabel" title="Pracovník s týmto kódom profesie uvidí prednostne body tejto kapitoly">
-      Profesia
-      <input
-        className="professionInput"
-        value={v}
-        placeholder="—"
-        onChange={(e) => setV(e.target.value)}
-        onBlur={() => v.trim() !== value && v.trim() !== 'zmiešané' && onCommit(v.trim().toUpperCase())}
-      />
+    <label className="inlineLabel groupSelect" title="Bod vypĺňa a vidí ako editovateľný len pracovník tejto skupiny">
+      {label}
+      <select value={current} onChange={(e) => e.target.value !== 'mixed' && onChange(e.target.value === t.groupId ? undefined : e.target.value)}>
+        {current === 'mixed' && <option value="mixed">rôzne</option>}
+        {choices.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+            {c.main ? ' (hlavná)' : ''}
+          </option>
+        ))}
+      </select>
     </label>
   );
+}
+
+/** Spoločná skupina bodov (undefined = hlavná), „mixed“ ak sa líšia. */
+function commonGroup(fields: FieldDef[], t: Template): string | undefined | 'mixed' {
+  const ids = [...new Set(fields.filter((f) => f.type !== 'info').map((f) => f.groupId || t.groupId || ''))];
+  return ids.length > 1 ? 'mixed' : ids[0] || undefined;
 }
 
 function ChapterName({ name, onCommit }: { name: string; onCommit: (v: string) => boolean }) {
@@ -344,12 +367,14 @@ function TableGroupEditor({
   ctl,
   addImage,
   newRow,
+  groups,
 }: {
   t: Template;
   setT: (t: Template) => void;
   tableId: string;
   rows: FieldDef[];
   ctl: ItemControls;
+  groups: WorkGroup[];
   addImage: (fieldId: string, files: FileList | null) => void;
   newRow: () => FieldDef;
 }) {
@@ -364,6 +389,7 @@ function TableGroupEditor({
   const patchAll = (p: Partial<FieldDef>) => setT({ ...t, fields: t.fields.map((f) => (rowIds.includes(f.id) ? { ...f, ...p } : f)) });
   const first = rows[0];
   const infoTable = isInfoTable(table);
+  const multiGroup = (t.extraGroupIds?.length || 0) > 0;
   return (
     <section className="editorCard tableEditor">
       <div className="tableEditorHead">
@@ -431,6 +457,7 @@ function TableGroupEditor({
       )}
       <div className="checkRow rowSettings">
         <span>Všetky riadky:</span>
+        <GroupSelect t={t} groups={groups} value={commonGroup(rows, t)} onChange={(g) => patchAll({ groupId: g })} />
         <label className="check">
           <input type="checkbox" checked={!!first.required} onChange={(e) => patchAll({ required: e.target.checked })} />
           Povinné
@@ -471,6 +498,7 @@ function TableGroupEditor({
                 <th key={c.id}>{c.label}</th>
               ))}
               <th>Názov riadku v reportoch (nepovinný)</th>
+              {multiGroup && <th>Skupina</th>}
               {t.header.approval === 'points' && <th title="Kontrolný bod TK – kontrolór musí riadok potvrdiť">TK</th>}
               <th />
             </tr>
@@ -503,6 +531,11 @@ function TableGroupEditor({
                 <td>
                   <input value={r.label} placeholder="automaticky z hodnôt" onChange={(e) => patchRow(r.id, { label: e.target.value })} />
                 </td>
+                {multiGroup && (
+                  <td>
+                    <GroupSelect t={t} groups={groups} label="" value={r.groupId} onChange={(g) => patchRow(r.id, { groupId: g })} />
+                  </td>
+                )}
                 {t.header.approval === 'points' && (
                   <td className="tkToggle">
                     <input
@@ -641,6 +674,7 @@ export function TemplateEditor() {
       required: type === 'info' ? false : f.required,
       rule: type === 'number' ? f.rule || { kind: 'none' } : undefined,
       options: type === 'single_choice' || type === 'ndt' ? f.options : undefined,
+      nokOptions: type === 'single_choice' ? f.nokOptions : undefined,
       allowNA: type === 'ok_nok' ? (f.allowNA ?? true) : f.allowNA,
     });
 
@@ -652,7 +686,13 @@ export function TemplateEditor() {
       subjectType: unit ? 'vehicle_unit' : 'single_vehicle',
       vehicleSlots: unit ? slots : [singleVehicleSlot(t.vehicleSeries === 'ALL' || !t.vehicleSeries ? 'Vozidlo' : t.vehicleSeries)],
     },
-    fields: normalizeChapters(t).fields.map((f) => ({ ...f, scope: unit ? f.scope : 'inspection' })),
+    fields: normalizeChapters(t).fields.map((f) => ({
+      ...f,
+      scope: unit ? f.scope : 'inspection',
+      // Skupina bodu len z ďalších skupín hlavičky (hlavná = prázdne); kód profesie sa už nepoužíva.
+      groupId: f.groupId && f.groupId !== t.groupId && t.extraGroupIds?.includes(f.groupId) ? f.groupId : undefined,
+      profession: undefined,
+    })),
   });
 
   const save = () =>
@@ -741,11 +781,37 @@ export function TemplateEditor() {
                   Kontrolný bod TK
                 </label>
               )}
+              <GroupSelect t={t} groups={groups.data || []} value={f.groupId} onChange={(g) => patch(f.id, { groupId: g })} />
             </div>
 
             {f.type === 'number' && <RuleEditor f={f} patch={(p) => patch(f.id, p)} />}
             {f.type === 'single_choice' && (
-              <OptionsInput label="Možnosti výberu" value={f.options} placeholder="Vyhovel | Nevyhovel" onChange={(options) => patch(f.id, { options })} />
+              <>
+                <OptionsInput
+                  label="Možnosti výberu"
+                  value={f.options}
+                  placeholder="Vyhovel | Nevyhovel"
+                  onChange={(options) => patch(f.id, { options, nokOptions: f.nokOptions?.filter((x) => options?.includes(x)) })}
+                />
+                {!!f.options?.length && (
+                  <div className="checkSet nokOptions" title="Zvolená NOK možnosť sa vyhodnotí ako NOK (popis, fotka, report nezhôd)">
+                    <span>Znamená NOK:</span>
+                    {f.options.map((o) => (
+                      <label className="check" key={o}>
+                        <input
+                          type="checkbox"
+                          checked={!!f.nokOptions?.includes(o)}
+                          onChange={(e) => {
+                            const next = e.target.checked ? [...(f.nokOptions || []), o] : (f.nokOptions || []).filter((x) => x !== o);
+                            patch(f.id, { nokOptions: next.length ? next : undefined });
+                          }}
+                        />
+                        {o}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
             {f.type === 'ndt' && (
               <>
@@ -1028,7 +1094,7 @@ export function TemplateEditor() {
           </select>
         </label>
         <fieldset className="checkSet">
-          <legend>Ďalšie skupiny (profesie), ktoré protokol vypĺňajú</legend>
+          <legend>Ďalšie skupiny, ktoré protokol vypĺňajú (body im priradíte v kapitolách – pole „Skupina“)</legend>
           {(groups.data || [])
             .filter((g) => g.id !== t.groupId && (g.active || t.extraGroupIds?.includes(g.id)))
             .map((g) => (
@@ -1121,16 +1187,23 @@ export function TemplateEditor() {
             <summary>
               <span className="chapterNo">{ci + 1}</span>
               <strong>{ch}</strong>
-              {chapterProfession(t, ch) && <span className="catTag">profesia {chapterProfession(t, ch)}</span>}
+              {(() => {
+                const g = commonGroup(t.fields.filter((f) => f.section === ch), t);
+                if (!t.extraGroupIds?.length || !g) return null;
+                return <span className="catTag">{g === 'mixed' ? 'viac skupín' : groups.data?.find((x) => x.id === g)?.name || g}</span>;
+              })()}
               <small>
                 {items.length} {items.length === 1 ? 'položka' : items.length >= 2 && items.length <= 4 ? 'položky' : 'položiek'}
               </small>
             </summary>
             <div className="chapterTools">
               <ChapterName name={ch} onCommit={(v) => commitChapterName(ch, v)} />
-              <ChapterProfession
-                value={chapterProfession(t, ch)}
-                onCommit={(v) => setT({ ...t, fields: t.fields.map((f) => (f.section === ch ? { ...f, profession: v || undefined } : f)) })}
+              <GroupSelect
+                t={t}
+                groups={groups.data || []}
+                label="Skupina bodov kapitoly"
+                value={commonGroup(t.fields.filter((f) => f.section === ch), t)}
+                onChange={(g) => setT({ ...t, fields: t.fields.map((f) => (f.section === ch ? { ...f, groupId: g } : f)) })}
               />
               <button type="button" className="secondary small" disabled={ci === 0} onClick={() => setT(moveChapter(t, ch, -1))} aria-label="Kapitolu vyššie">
                 ↑ Kapitola
@@ -1197,7 +1270,8 @@ export function TemplateEditor() {
                     item.rows.map((r) => r.id),
                   )}
                   addImage={addFieldImage}
-                  newRow={() => ({ ...newPoint(ch, 'table_row'), label: '', tableId: item.tableId, cells: {}, allowNA: item.rows[0].allowNA, required: item.rows[0].required, photoMode: item.rows[0].photoMode, minPhotos: item.rows[0].minPhotos })}
+                  groups={groups.data || []}
+                  newRow={() => ({ ...newPoint(ch, 'table_row'), label: '', tableId: item.tableId, cells: {}, allowNA: item.rows[0].allowNA, required: item.rows[0].required, groupId: item.rows[0].groupId, photoMode: item.rows[0].photoMode, minPhotos: item.rows[0].minPhotos })}
                 />
               ),
             )}

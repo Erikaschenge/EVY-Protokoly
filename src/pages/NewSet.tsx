@@ -8,7 +8,7 @@ import { now, uid } from '../lib/ids';
 import { UNIT_ROLES } from '../lib/templateDefaults';
 import { requirePermission } from '../lib/session';
 import { autoProtocols } from '../lib/autoPackage';
-import { categoryRepo, newProtocol, packageRepo, templateRepo, trainsetRepo } from '../repository';
+import { categoryRepo, newProtocol, packageRepo, templateRepo, trainsetRepo, vehicleNumbers } from '../repository';
 import type { ProtocolInstance, Trainset, VehicleIdentity } from '../types';
 
 export function validateSet(s: Pick<Trainset, 'name' | 'customer' | 'orderNumber' | 'vehicles'>): string {
@@ -16,14 +16,27 @@ export function validateSet(s: Pick<Trainset, 'name' | 'customer' | 'orderNumber
   if (!s.name.trim()) missing.push('označenie súpravy');
   if (!s.orderNumber.trim()) missing.push('číslo zákazky');
   if (!s.customer.trim()) missing.push('zákazníka');
-  const badVehicles = s.vehicles.filter((v) => !v.roleCode.trim() || !v.serialNumber.trim() || !v.uic.trim());
-  if (badVehicles.length) missing.push(`označenie, výrobné číslo a UIC vozidiel (${badVehicles.map((v) => v.roleCode || v.label).join(', ')})`);
+  const badVehicles = s.vehicles.filter((v) => !v.roleCode.trim() || !v.serialNumber.trim() || !v.uic.trim() || !(v.reportNumber || '').trim());
+  if (badVehicles.length)
+    missing.push(`označenie, výrobné číslo, UIC a číslo hlásenia vozidiel (${badVehicles.map((v) => v.roleCode || v.label).join(', ')})`);
   const codes = s.vehicles.map((v) => v.roleCode.trim().toUpperCase()).filter(Boolean);
   const dup = codes.filter((c, i) => codes.indexOf(c) !== i);
   const parts = missing.length ? [`Vyplňte ${missing.join(', ')}.`] : [];
   if (dup.length) parts.push(`Označenie vozidla sa opakuje: ${[...new Set(dup)].join(', ')}.`);
   return parts.join(' ');
 }
+
+/** Vozidlá jednotky podľa radu: 661 nemá vložený vozeň VV6. */
+const unitVehicles = (series: string): VehicleIdentity[] =>
+  UNIT_ROLES.filter((r) => !(series === '661' && r === 'VV6')).map((r) => ({
+    id: uid(),
+    roleCode: r,
+    label: r,
+    vehicleType: r.startsWith('HV') ? 'Hnací vozeň' : 'Vložený vozeň',
+    series: r,
+    serialNumber: '',
+    uic: '',
+  }));
 
 export function NewSet() {
   const n = useNavigate();
@@ -38,15 +51,7 @@ export function NewSet() {
     ecmF2: '',
     series: '660',
     status: 'active',
-    vehicles: UNIT_ROLES.map((r) => ({
-      id: uid(),
-      roleCode: r,
-      label: r,
-      vehicleType: r.startsWith('HV') ? 'Hnací vozeň' : 'Vložený vozeň',
-      series: r,
-      serialNumber: '',
-      uic: '',
-    })),
+    vehicles: unitVehicles('660'),
     protocolIndex: {},
     createdAt: stamp,
     updatedAt: stamp,
@@ -74,7 +79,10 @@ export function NewSet() {
       const skipped: string[] = [];
       const protocols: ProtocolInstance[] = [];
       const categories = categoryList.length ? categoryList : await categoryRepo.list().catch(() => []);
-      for (const a of auto) protocols.push(newProtocol(s.id, a.template, a.vehicleId, protocols.length + 1, user.name, { category: a.category }));
+      for (const a of auto)
+        protocols.push(
+          newProtocol(s.id, a.template, a.vehicleId, protocols.length + 1, user.name, { category: a.category, numbers: vehicleNumbers(s, a.vehicleId) }),
+        );
       for (const item of [...(pack?.items || [])].sort((a, b) => a.order - b.order)) {
         const template = templates.find((t) => t.id === item.templateId);
         if (!template) {
@@ -93,7 +101,7 @@ export function NewSet() {
           skipped.push(`${template.code} – už je pridaný (vytvorí sa raz)`);
           continue;
         }
-        protocols.push(newProtocol(s.id, template, vehicleId, protocols.length + 1, user.name, { category }));
+        protocols.push(newProtocol(s.id, template, vehicleId, protocols.length + 1, user.name, { category, numbers: vehicleNumbers(s, vehicleId) }));
       }
       if (skipped.length && !window.confirm(`Niektoré protokoly z balíka sa nevytvoria:\n${skipped.join('\n')}\n\nPokračovať?`)) return;
       await trainsetRepo.create({ ...s, updatedAt: now() }, protocols);
@@ -114,7 +122,16 @@ export function NewSet() {
           <input value={s.orderNumber} onChange={(e) => setS({ ...s, orderNumber: e.target.value })} />
         </label>
         <Select label="Zákazník" value={s.customer} set={(x) => setS({ ...s, customer: x })} options={d.customers} />
-        <Select label="Rad jednotky" value={s.series} set={(x) => setS({ ...s, series: x })} options={d.series} />
+        <Select
+          label="Rad jednotky"
+          value={s.series}
+          set={(x) => {
+            // 661 nemá VV6; pri zmene radu sa zachovajú už zadané údaje vozidiel.
+            const next = unitVehicles(x).map((nv) => s.vehicles.find((v) => v.roleCode === nv.roleCode) || nv);
+            setS({ ...s, series: x, vehicles: next });
+          }}
+          options={d.series}
+        />
         <fieldset className="checkSet autoCats">
           <legend>Automaticky pridať protokoly kategórií</legend>
           {categoryList.map((c) => (
@@ -160,6 +177,14 @@ export function NewSet() {
             <label>
               UIC
               <input value={v.uic} onChange={(e) => vehicle(v.id, { uic: e.target.value })} />
+            </label>
+            <label>
+              Číslo hlásenia
+              <input value={v.reportNumber || ''} onChange={(e) => vehicle(v.id, { reportNumber: e.target.value })} />
+            </label>
+            <label>
+              Číslo protokolu <small>(nepovinné)</small>
+              <input value={v.protocolNumber || ''} onChange={(e) => vehicle(v.id, { protocolNumber: e.target.value })} />
             </label>
           </section>
         ))}

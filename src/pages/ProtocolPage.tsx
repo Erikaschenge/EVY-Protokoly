@@ -11,21 +11,44 @@ import { errorMessage } from '../lib/errors';
 import { useAction, useAsync } from '../lib/hooks';
 import { uid } from '../lib/ids';
 import { APPROVAL_LABEL } from '../lib/labels';
-import { inMyGroups } from '../lib/permissions';
-import { fieldsFor, missingForFields, missingItems, nokCount, protocolGroups, unconfirmedInspections } from '../lib/protocolLogic';
+import { inMyGroups, seesAllGroups } from '../lib/permissions';
+import {
+  effectiveApproval,
+  fieldGroup,
+  fieldsFor,
+  isAssignedTo,
+  missingForFields,
+  missingItems,
+  nokCount,
+  pointGroupsOf,
+  protocolGroups,
+  unconfirmedInspections,
+} from '../lib/protocolLogic';
 import { AssignDialog } from '../components/AssignDialog';
 import { refreshTasks } from '../lib/taskStore';
 import { currentUser, requirePermission, useCan, useSession } from '../lib/session';
-import { protocolDocPath, protocolRepo, templateRepo, trainsetRepo } from '../repository';
-import type { FieldDef, MeasuringDevice, ProtocolInstance } from '../types';
+import { groupRepo, protocolDocPath, protocolRepo, templateRepo, trainsetRepo } from '../repository';
+import type { FieldDef, MeasuringDevice, PersonRef, ProtocolInstance } from '../types';
+
+/** Pridelení pracovníci, pri viacerých skupinách s označením skupiny a chýbajúcimi skupinami. */
+function assigneeText(list: PersonRef[] | undefined, groups: string[], name: (id: string) => string) {
+  const people = list || [];
+  if (groups.length < 2 || people.some((a) => !a.groupId)) return people.length ? people.map((a) => a.name).join(', ') : 'nepridelený';
+  return groups
+    .map((g) => {
+      const names = people.filter((a) => a.groupId === g).map((a) => a.name);
+      return `${name(g)}: ${names.length ? names.join(', ') : 'chýba'}`;
+    })
+    .join(' · ');
+}
 
 const HISTORY_LABEL: Record<string, string> = {
   created: 'Vytvorený',
   closed: 'Uzatvorený',
   reopened: 'Znovu otvorený',
-  submitted: 'Odovzdaný na kontrolu TK',
-  approved: 'Schválený kontrolórom TK',
-  returned: 'Vrátený kontrolórom na doplnenie',
+  submitted: 'Odovzdaný na kontrolu',
+  approved: 'Schválený / potvrdený',
+  returned: 'Vrátený na doplnenie',
   spot_checked: 'Výberová kontrola vykonaná',
   assigned: 'Pridelený pracovníkom',
   repeated: 'Opakovaná skúška',
@@ -87,10 +110,11 @@ export function ProtocolPage() {
   const { sid = '', pid = '' } = useParams();
   const n = useNavigate();
   const set = useAsync(() => trainsetRepo.get(sid), [sid]);
+  const workGroups = useAsync(() => groupRepo.list(), []);
   const { loading, p, error: loadError } = useProtocol(sid, pid);
   const [section, setSection] = useState('');
   const [light, setLight] = useState<string>();
-  const [showAll, setShowAll] = useState(false);
+  const [hideOthers, setHideOthers] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const action = useAction();
   const can = useCan();
@@ -131,18 +155,35 @@ export function ProtocolPage() {
 
   const closed = p.status === 'closed';
   const inReview = p.status === 'review';
-  const approval = t.header.approval || 'none';
+  // Schvaľuje kontrolór TK (podľa šablóny), alebo majster (kategórie bez TK, napr. vstupné kontroly).
+  const approval = effectiveApproval(p);
+  const byForeman = approval === 'foreman';
+  const approvePerm = byForeman ? 'protocol.confirm' : 'protocol.approve';
+  const approverName = byForeman ? 'majster' : 'kontrolór TK';
   const myGroup = inMyGroups(me, protocolGroups(t));
-  const locked = closed || inReview || !can('protocol.fill') || !myGroup;
-  const canApprove = inReview && can('protocol.approve');
+  // Opravy bodov ktorejkoľvek skupiny: hlavný majster a admin. Majster vypĺňa body svojej skupiny,
+  // pracovník len body svojej skupiny v protokole, ktorý mu bol pridelený.
+  const corrector = seesAllGroups(me) && can('protocol.fill');
+  const isForeman = can('protocol.assign');
+  const assigned = isAssignedTo(p, me?.id || '');
+  const notAssigned = !corrector && !isForeman && !assigned;
+  const locked = closed || inReview || !can('protocol.fill') || !myGroup || notAssigned;
+  const groupsInProtocol = pointGroupsOf(t) || [];
+  const editableGroup = (g: string | undefined) => {
+    if (corrector || !g) return true;
+    // Používateľ bez skupiny patrí všetkým skupinám (ako doteraz).
+    if (me?.groupIds?.length && !me.groupIds.includes(g)) return false;
+    return isForeman || !!p.assignees?.some((a) => a.id === me?.id && (!a.groupId || a.groupId === g));
+  };
+  const fieldLocked = (f: FieldDef) => locked || !editableGroup(fieldGroup(f, t));
+  const groupLabel = (id: string | undefined) => (id ? workGroups.data?.find((g) => g.id === id)?.name || id : '');
+  const canApprove = inReview && can(approvePerm) && (!byForeman || myGroup);
   const pendingPoints = unconfirmedInspections(p);
   const spotPending = !!p.spotCheckRequired && !p.signatures?.spotCheck;
   const allFields = fieldsFor(t);
-  // Viac profesií: pracovník s kódom profesie vidí prednostne body svojej profesie (a body bez profesie).
-  const myProfessions = me?.professions || [];
-  const hasProfessions = allFields.some((f) => f.profession);
-  const professionFilter = hasProfessions && myProfessions.length > 0 && !showAll;
-  const fields = professionFilter ? allFields.filter((f) => !f.profession || myProfessions.includes(f.profession)) : allFields;
+  // Viac skupín v protokole: body iných skupín sú sivé a needitovateľné, dajú sa aj skryť.
+  const multiGroup = groupsInProtocol.length > 1;
+  const fields = hideOthers ? allFields.filter((f) => editableGroup(fieldGroup(f, t))) : allFields;
   const sections = [...new Set(fields.map((f) => f.section))];
   const current = sections.includes(section) ? section : sections[0] || '';
   const sectionImages = t.sectionImages || {};
@@ -154,7 +195,7 @@ export function ProtocolPage() {
     return u ? { id: u.id, name: u.name, personalNumber: u.personalNumber } : undefined;
   };
   const answer = (f: FieldDef, patch: Parameters<typeof protocolRepo.saveAnswer>[2]) => {
-    if (locked) return;
+    if (fieldLocked(f)) return;
     protocolRepo
       .saveAnswer(p, f.id, { vehicleId: f.vehicleSlotIds?.[0], ...patch }, who())
       .catch(fail);
@@ -183,7 +224,13 @@ export function ProtocolPage() {
   };
   const nokFields = allFields.filter((f) => p.answers[f.id]?.result === 'NOK');
   const canAssign = can('protocol.assign') && !closed && !inReview && myGroup;
-  const summary = s.protocolIndex[p.id] && { ...s.protocolIndex[p.id], protocolNumber: p.protocolNumber, reportNumber: p.reportNumber, assignees: p.assignees };
+  const summary = s.protocolIndex[p.id] && {
+    ...s.protocolIndex[p.id],
+    protocolNumber: p.protocolNumber,
+    reportNumber: p.reportNumber,
+    assignees: p.assignees,
+    pointGroups: pointGroupsOf(t),
+  };
   const nokProblem = !!p.nokNotAllowed && nokCount(p) > 0 && !p.repeatedBy;
   const repeatProtocol = () =>
     action.run(async () => {
@@ -202,8 +249,6 @@ export function ProtocolPage() {
 
   /** Kontrola úplnosti pred uzatvorením / odovzdaním na kontrolu. */
   const checkComplete = () => {
-      if (!p.protocolNumber.trim())
-        throw new Error('Protokol nemá číslo protokolu. Zadá ho majster pri pridelení protokolu pracovníkovi (tlačidlo „Prideliť“).');
       if (t.header.measuringMode === 'required' && !p.measuringDevices.some((m) => m.name.trim() && m.inventoryNumber.trim()))
         throw new Error('Pred uzatvorením zadajte použité meradlo (názov aj evidenčné číslo).');
       const missing = missingItems(t, p.answers, pendingCount);
@@ -226,7 +271,7 @@ export function ProtocolPage() {
       const user = requirePermission('protocol.close');
       checkComplete();
       if (spotPending)
-        throw new Error('Protokol je vybraný na výberovú kontrolu. Pred odovzdaním ju musí potvrdiť majster alebo kontrolór TK.');
+        throw new Error('Protokol je vybraný na výberovú kontrolu. Pred odovzdaním ju musí potvrdiť kontrolór TK.');
       if (p.signatures?.spotCheck && p.signatures.spotCheck.name === user.name)
         throw new Error('Výberovú kontrolu ste potvrdili vy – skúšku musí vykonať a odovzdať iný pracovník.');
       if (p.nokNotAllowed && nokCount(p) > 0 &&
@@ -244,9 +289,9 @@ export function ProtocolPage() {
 
   const approve = () =>
     action.run(async () => {
-      const user = requirePermission('protocol.approve');
+      const user = requirePermission(approvePerm);
       checkComplete();
-      if (pendingPoints.length) {
+      if (!byForeman && pendingPoints.length) {
         setSection(pendingPoints[0].section);
         throw new Error(`Najprv potvrďte všetky kontrolné body TK (zostáva ${pendingPoints.length}: ${pendingPoints.slice(0, 3).map((f) => f.label).join(', ')}).`);
       }
@@ -257,7 +302,7 @@ export function ProtocolPage() {
 
   const returnToWorker = () =>
     action.run(async () => {
-      const user = requirePermission('protocol.approve');
+      const user = requirePermission(approvePerm);
       const note = window.prompt('Čo treba v protokole doplniť alebo opraviť? (zobrazí sa pracovníkovi)')?.trim();
       if (!note) return;
       await protocolRepo.returnToWorker(p, user.name, note);
@@ -306,19 +351,23 @@ export function ProtocolPage() {
       {!closed && !inReview && locked && (
         <Notice>
           Protokol si môžete prezerať.{' '}
-          {!myGroup ? 'Patrí inej pracovnej skupine.' : 'Vypĺňanie nie je pre vašu rolu povolené.'}
+          {!myGroup
+            ? 'Patrí inej pracovnej skupine.'
+            : notAssigned
+              ? 'Nie je vám pridelený – vypĺňať ho môže pracovník, ktorému ho pridelí majster.'
+              : 'Vypĺňanie nie je pre vašu rolu povolené.'}
         </Notice>
       )}
       {p.status === 'in_progress' && p.returnNote && (
         <div className="returnedBanner">
-          <b>Vrátené kontrolórom TK na doplnenie:</b> {p.returnNote}
+          <b>Vrátené na doplnenie ({approverName}):</b> {p.returnNote}
         </div>
       )}
       {p.spotCheckRequired && (
         <div className={`spotBanner${spotPending ? '' : ' done'}`}>
           {spotPending ? (
             <span>
-              <b>Výberová kontrola:</b> protokol bol náhodne vybraný ({t.header.spotCheckPercent} %). Počas skúšky privolajte majstra alebo kontrolóra TK,
+              <b>Výberová kontrola:</b> protokol bol náhodne vybraný ({t.header.spotCheckPercent} %). Počas skúšky privolajte kontrolóra TK,
               ktorý to potvrdí.
             </span>
           ) : (
@@ -337,7 +386,8 @@ export function ProtocolPage() {
       {inReview && (
         <div className="reviewBanner">
           <span>
-            Odovzdané na kontrolu TK{p.submittedBy ? ` – ${p.submittedBy}` : ''}
+            {byForeman ? 'Odovzdané majstrovi na potvrdenie' : 'Odovzdané na kontrolu TK'}
+            {p.submittedBy ? ` – ${p.submittedBy}` : ''}
             {p.submittedAt ? `, ${new Date(p.submittedAt).toLocaleString('sk-SK')}` : ''}.
           </span>
           {canApprove && (
@@ -351,7 +401,7 @@ export function ProtocolPage() {
                 disabled={action.busy || pendingPoints.length > 0}
                 title={pendingPoints.length ? 'Najprv potvrďte všetky kontrolné body TK' : undefined}
               >
-                Schváliť protokol
+                {byForeman ? 'Potvrdiť protokol' : 'Schváliť protokol'}
               </button>
             </span>
           )}
@@ -436,21 +486,37 @@ export function ProtocolPage() {
         </div>
       )}
       <div className="protocolMeta">
-        <div className="metaValue">
-          <span>Číslo protokolu</span>
-          <b>{p.protocolNumber || '—'}</b>
-        </div>
-        <div className="metaValue">
-          <span>Hlásenie č.</span>
-          <b>{p.reportNumber || '—'}</b>
-        </div>
+        {/* Čísla zadáva PM/admin pri vozidle súpravy; tu ich môže opraviť len PM a admin. */}
+        {can('set.manage') && !closed ? (
+          <>
+            <label>
+              Číslo protokolu
+              <DebouncedText value={p.protocolNumber} onCommit={(v) => protocolRepo.updateHeader(p, { protocolNumber: v.trim() }).catch(fail)} />
+            </label>
+            <label>
+              Hlásenie č.
+              <DebouncedText value={p.reportNumber} onCommit={(v) => protocolRepo.updateHeader(p, { reportNumber: v.trim() }).catch(fail)} />
+            </label>
+          </>
+        ) : (
+          <>
+            <div className="metaValue">
+              <span>Číslo protokolu</span>
+              <b>{p.protocolNumber || '—'}</b>
+            </div>
+            <div className="metaValue">
+              <span>Hlásenie č.</span>
+              <b>{p.reportNumber || '—'}</b>
+            </div>
+          </>
+        )}
         <div className="metaValue">
           <span>Kategória</span>
           <b>{p.protocolType}</b>
         </div>
         <div className="metaValue assigneesMeta">
           <span>Pridelené</span>
-          <b>{p.assignees?.length ? p.assignees.map((a) => a.name).join(', ') : 'nepridelený'}</b>
+          <b>{assigneeText(p.assignees, groupsInProtocol, groupLabel)}</b>
           {canAssign && summary && (
             <button type="button" className="secondary small" onClick={() => setAssignOpen(true)}>
               {p.assignees?.length ? 'Zmeniť pridelenie' : 'Prideliť'}
@@ -458,22 +524,18 @@ export function ProtocolPage() {
           )}
         </div>
         <Status value={p.status} />
-        {approval !== 'none' && <small className="approvalInfo">{APPROVAL_LABEL[approval]}</small>}
+        {approval !== 'none' && <small className="approvalInfo">{byForeman ? 'Potvrdzuje majster (bez TK)' : APPROVAL_LABEL[approval]}</small>}
       </div>
       {t.header.measuringMode !== 'hidden' && (
         <Devices p={p} locked={locked} required={t.header.measuringMode === 'required'} onError={fail} />
       )}
-      {hasProfessions && myProfessions.length > 0 && (
+      {multiGroup && !locked && !corrector && (
         <div className="professionBar">
-          {professionFilter ? (
-            <span>
-              Zobrazené sú body vašej profesie ({myProfessions.join(', ')}) a spoločné body. Skryté: {allFields.length - fields.length}.
-            </span>
-          ) : (
-            <span>Zobrazené sú všetky body protokolu.</span>
-          )}
-          <button type="button" className="secondary small" onClick={() => setShowAll(!showAll)}>
-            {professionFilter ? 'Zobraziť všetky body' : 'Len moja profesia'}
+          <span>
+            Protokol vypĺňa viac skupín ({groupsInProtocol.map(groupLabel).join(', ')}). Body iných skupín sú sivé a nedajú sa upraviť.
+          </span>
+          <button type="button" className="secondary small" onClick={() => setHideOthers(!hideOthers)}>
+            {hideOthers ? 'Zobraziť všetky body' : 'Skryť body iných skupín'}
           </button>
         </div>
       )}
@@ -514,6 +576,8 @@ export function ProtocolPage() {
                   rows={block.rows}
                   answers={p.answers}
                   locked={locked}
+                  rowLocked={fieldLocked}
+                  rowGroup={multiGroup ? (f) => groupLabel(fieldGroup(f, t)) : undefined}
                   change={(f, patch) => answer(f, patch)}
                   addPhotos={(f, blobs) => protocolRepo.addPhotos(p, f.id, blobs)}
                   removePhoto={(f, url) => protocolRepo.removePhoto(p, f.id, url).catch(fail)}
@@ -529,11 +593,12 @@ export function ProtocolPage() {
               );
             const f = block.field;
             return (
-              <div id={`field-${f.id}`} key={f.id} className="fieldAnchor">
+              <div id={`field-${f.id}`} key={f.id} className={`fieldAnchor${!locked && fieldLocked(f) ? ' foreign' : ''}`}>
               <Field
                 f={f}
                 a={p.answers[f.id]}
-                locked={locked}
+                locked={fieldLocked(f)}
+                groupTag={multiGroup ? groupLabel(fieldGroup(f, t)) : undefined}
                 change={(patch) => answer(f, patch)}
                 addPhotos={(blobs) => protocolRepo.addPhotos(p, f.id, blobs)}
                 removePhoto={(url) => protocolRepo.removePhoto(p, f.id, url).catch(fail)}
@@ -578,9 +643,9 @@ export function ProtocolPage() {
             Odstrániť protokol
           </button>
         )}
-        {!closed && !inReview && can('protocol.close') && myGroup && (
+        {!closed && !inReview && can('protocol.close') && myGroup && !notAssigned && (
           <button type="button" onClick={close} disabled={action.busy}>
-            {approval === 'none' ? 'Uzatvoriť' : 'Odovzdať na kontrolu TK'}
+            {approval === 'none' ? 'Uzatvoriť' : byForeman ? 'Odovzdať majstrovi na potvrdenie' : 'Odovzdať na kontrolu TK'}
           </button>
         )}
       </div>
