@@ -21,6 +21,7 @@ import { deleteObject, listAll, ref, uploadBytes, getDownloadURL } from 'firebas
 import { db, ensureFirebaseReady, fileStorage } from './firebase';
 import { errorCode } from './lib/errors';
 import { categoryApprover } from './lib/categories';
+import { DEFAULT_CATALOG, setCatalog, validateCatalog } from './lib/catalog';
 import { now, uid } from './lib/ids';
 import { performersOf, rollSpotCheck, summarize } from './lib/protocolLogic';
 import { write } from './lib/saveTracker';
@@ -42,6 +43,7 @@ import type {
   Template,
   Trainset,
   TrainsetMeta,
+  VehicleCatalog,
   WorkGroup,
 } from './types';
 
@@ -925,6 +927,30 @@ export const categoryRepo = {
       .filter((c) => c.name);
     if (new Set(clean.map((c) => c.name.toLowerCase())).size !== clean.length) throw new Error('Názvy kategórií sa nesmú opakovať.');
     await write(setDoc(doc(d, 'system', 'categories'), { items: clean, updatedAt: now() }));
+  },
+};
+
+/** Číselník typov vozidiel a jednotiek (system/vehicleCatalog); spravuje PM a admin. */
+export const catalogRepo = {
+  async get(): Promise<VehicleCatalog> {
+    const d = await ready();
+    const snap = await getDoc(doc(d, 'system', 'vehicleCatalog'));
+    const data = snap.exists() ? (snap.data() as Partial<VehicleCatalog>) : undefined;
+    return data?.vehicleTypes?.length ? { vehicleTypes: data.vehicleTypes, unitTypes: data.unitTypes || [] } : DEFAULT_CATALOG;
+  },
+  async save(c: VehicleCatalog, user?: string) {
+    const d = await ready();
+    const clean: VehicleCatalog = {
+      vehicleTypes: c.vehicleTypes.map((v) =>
+        stripUndefined({ code: v.code.trim(), name: v.name.trim(), codePrefix: v.codePrefix?.trim() || undefined }),
+      ),
+      unitTypes: c.unitTypes.map((u) => stripUndefined({ series: u.series.trim(), name: u.name?.trim() || undefined, vehicles: u.vehicles })),
+    };
+    const problems = validateCatalog(clean);
+    if (problems.length) throw new Error(problems.join('\n'));
+    await write(setDoc(doc(d, 'system', 'vehicleCatalog'), stripUndefined({ ...clean, updatedAt: now(), updatedBy: user })));
+    setCatalog(clean);
+    return clean;
   },
 };
 

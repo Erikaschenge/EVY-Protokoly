@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Link, Route, Routes } from 'react-router-dom';
 import { RequirePermission } from './components/Guard';
 import { Shell } from './components/Shell';
 import { useSession } from './lib/session';
+import { setCatalog } from './lib/catalog';
+import { catalogRepo } from './repository';
+import { CatalogPage } from './pages/Catalog';
 import { Dashboard } from './pages/Dashboard';
 import { FindingDetailPage, FindingEditorPage, FindingsPage } from './pages/FindingsPage';
 import { Login } from './pages/Login';
@@ -43,6 +46,11 @@ export class Boundary extends React.Component<{ children: React.ReactNode }, { e
 /** Bez prihlásenia sa zobrazí výber používateľa. */
 function SessionGate({ children }: { children: ReactNode }) {
   const user = useSession();
+  // Číselník vozidiel a jednotiek pre celú aplikáciu (rozpoznanie z kódu, výbery); bez neho platí predvolený.
+  const userId = user?.id;
+  useEffect(() => {
+    if (userId) catalogRepo.get().then(setCatalog).catch(() => undefined);
+  }, [userId]);
   if (user === undefined) return <div className="fatal">Načítavam…</div>;
   if (!user) return <Login />;
   // Pri prvom prihlásení bez PIN-u ponúknuť jeho nastavenie (len raz).
@@ -78,6 +86,7 @@ export default function App() {
       <Route path="/packages" element={templates(<PackageList />)} />
       <Route path="/packages/new" element={templates(<PackageEditor />)} />
       <Route path="/packages/:id" element={templates(<PackageEditor />)} />
+      <Route path="/catalog" element={<CatalogPage />} />
       <Route path="/reports" element={<ReportsPage />} />
       <Route path="/readiness" element={<ReadinessPage />} />
       <Route path="/tasks" element={<TasksPage />} />

@@ -403,3 +403,16 @@ details.taskSection>summary h2{margin:10px 0}
 .fieldAnchor.foreign .field,.checkTable tr.foreign{opacity:.55}
 .fieldAnchor.foreign .field{background:#f4f4f4}
 .rowGroup{display:block;font-size:11px;color:#667;margin-top:2px}
+.catalogSection{margin-bottom:18px}
+.catalogTable{width:100%;border-collapse:collapse;margin-bottom:10px}
+.catalogTable th,.catalogTable td{text-align:left;padding:6px 8px;border-bottom:1px solid #e3e8ef;vertical-align:middle}
+.catalogTable input{width:100%}
+.unitCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-bottom:10px}
+.unitCard{border:1px solid #d9e1ea;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;background:#fff}
+.unitHead{display:grid;grid-template-columns:90px 1fr;gap:8px}
+.unitVehicles{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.unitVehicle{display:inline-flex;align-items:center;gap:2px;border:1px solid #b9cde2;background:#eef5fc;border-radius:8px;padding:3px 6px}
+.unitVehicle .linkButton{padding:0 4px;font-size:15px}
+.unitVehicles select{width:auto}
+.addVehicleSelect{width:auto}
+.unitCard > .danger{align-self:flex-start}

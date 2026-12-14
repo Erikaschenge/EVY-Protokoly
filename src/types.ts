@@ -278,7 +278,14 @@ export type Trainset = {
 };
 export type TrainsetMeta = Omit<Trainset, 'id' | 'protocolIndex' | 'createdAt' | 'updatedAt'>;
 
-export type PackageTarget = 'HV5' | 'VV5' | 'VV6' | 'HV6' | 'UNIT';
+/** Cieľ položky balíka: označenie typu vozidla (HV5, VV5…, z číselníka) alebo „UNIT“ = celá jednotka. */
+export type PackageTarget = string;
+
+/** Typ vozidla z číselníka (typové označenie výrobcu), napr. HV5 – Hnací vozeň, predpona kódu protokolov 660.8. */
+export type VehicleTypeDef = { code: string; name: string; codePrefix?: string };
+/** Typ jednotky (rad) a jej zloženie – poradie vozidiel; samostatné vozidlo = jednotka s jedným vozidlom. */
+export type UnitTypeDef = { series: string; name?: string; vehicles: string[] };
+export type VehicleCatalog = { vehicleTypes: VehicleTypeDef[]; unitTypes: UnitTypeDef[] };
 export type ProtocolPackageItem = { id: string; templateId: string; target: PackageTarget; required: boolean; order: number };
 export type ProtocolPackage = {
   id: string;
