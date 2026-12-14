@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## v0.11.0-alpha.3
+- **Vozidlá a jednotky (číselník, PM a admin)**: nová stránka v menu. Typy vozidiel (typové označenie výrobcu, druh,
+  nepovinná predpona kódu protokolov, napr. 660.8 = HV5) a jednotky (rad, názov, zloženie a poradie vozidiel;
+  samostatné vozidlo = jednotka s jedným vozidlom). Predvolene 660 (HV5, VV5, VV6, HV6) a 661 (HV5, VV5, HV6).
+- Rozpoznanie vozidla z kódu protokolu, záložky v Správe protokolov, výber vozidla v editore šablóny a ciele ručných
+  balíkov sa riadia číselníkom. Protokol sa ponúka súprave, ktorá má jeho vozidlo (HV5 v 660 aj 661).
+- **Nová zákazka (PM)**: „Jednotka (rad)“ z číselníka predvyplní vozidlá; vozidlo sa dá odobrať a pridať z číselníka.
+  Zrušené „Automaticky pridať protokoly kategórií“ a „Ručný balík“ – protokoly pridávajú majstri v detaile súpravy.
+- Detail súpravy: „+ Pridať vozidlo“ ponúka typy z číselníka (alebo ručné vyplnenie).
+
 ## v0.11.0-alpha.2
 - **Správa protokolov – hromadné úpravy vo všetkých stavoch**: zaškrtávanie protokolov aj v Aktívnych a Archíve,
   „Vybrať všetky zobrazené“ (podľa záložky, kategórie a hľadania) a tlačidlá **Odstrániť vybrané**,
