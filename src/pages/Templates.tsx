@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Shell } from '../components/Shell';
 import { ErrorBox, Notice, TEMPLATE_STATUS_LABEL } from '../components/ui';
-import { useAction, useAsync } from '../lib/hooks';
+import { useAction, useAsync, useCatalog } from '../lib/hooks';
 import { uid, now } from '../lib/ids';
 import { APPROVAL_LABEL } from '../lib/labels';
 import { requirePermission, useSession } from '../lib/session';
@@ -93,6 +93,8 @@ export function TemplateList() {
   // Stav šablón: aktívne / návrhy / archív – nemiešajú sa v jednom zozname.
   const [statusF, setStatusF] = useState<Template['status']>('active');
   const [picked, setPicked] = useState<string[]>([]);
+  // Záložky jednotka · vozidlo podľa číselníka (prekreslia sa po jeho načítaní).
+  const catalog = useCatalog();
   const inputRef = useRef<HTMLInputElement>(null);
   const action = useAction();
   const ts = data.data?.[0] || [];
@@ -158,7 +160,7 @@ export function TemplateList() {
   const unitOf = (t: Template) => parseProtocolCode(t.code)?.unit || 'Iné';
   const vehicleOf = (t: Template) =>
     t.header.subjectType === 'vehicle_unit' || t.vehicleSeries === 'UNIT' ? 'Celá jednotka' : t.vehicleSeries === 'ALL' || !t.vehicleSeries ? 'Všetky vozidlá' : t.vehicleSeries;
-  const VEHICLE_ORDER = ['HV5', 'VV5', 'VV6', 'HV6', 'Celá jednotka', 'Všetky vozidlá'];
+  const VEHICLE_ORDER = [...catalog.vehicleTypes.map((v) => v.code), 'Celá jednotka', 'Všetky vozidlá'];
   const autoKey = (t: Template) => `${unitOf(t)}|${vehicleOf(t)}`;
   const byStatus = ts.filter((t) => t.status === statusF);
   const statusCount = (s: Template['status']) => ts.filter((t) => t.status === s).length;

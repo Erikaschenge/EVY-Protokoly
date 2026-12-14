@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Shell } from '../components/Shell';
 import { TemplatePreview } from '../components/TemplatePreview';
 import { ErrorBox, Notice, NotFound } from '../components/ui';
-import { useAction, useAsync } from '../lib/hooks';
+import { useAction, useAsync, useCatalog } from '../lib/hooks';
 import { now, uid } from '../lib/ids';
 import { compressToDataUrl } from '../lib/images';
 import { DEFAULT_NDT_METHODS, formatNumber, isInfoTable, isRecordTable, parseDecimal, ruleText, validateTemplate } from '../lib/protocolLogic';
@@ -610,6 +610,7 @@ export function TemplateEditor() {
   const [t, setT] = useState<Template>();
   const action = useAction();
   const groups = useAsync(() => groupRepo.list(), []);
+  const catalog = useCatalog();
   const cats = useAsync(() => categoryRepo.list(), []);
   const [preview, setPreview] = useState(false);
   useEffect(() => {
@@ -1043,14 +1044,15 @@ export function TemplateEditor() {
           Príslušnosť šablóny
           <select value={t.vehicleSeries || ''} onChange={(e) => setT({ ...t, vehicleSeries: e.target.value })}>
             <option value="">Vyberte</option>
-            {['HV5', 'VV5', 'VV6', 'HV6'].map((x) => (
-              <option key={x} value={x}>
-                {x}
+            {catalog.vehicleTypes.map((x) => (
+              <option key={x.code} value={x.code}>
+                {x.code}
+                {x.name ? ` – ${x.name}` : ''}
               </option>
             ))}
             <option value="ALL">Všetky vozidlá</option>
             <option value="UNIT">Celá jednotka</option>
-            {t.vehicleSeries && !['HV5', 'VV5', 'VV6', 'HV6', 'ALL', 'UNIT'].includes(t.vehicleSeries) && <option>{t.vehicleSeries}</option>}
+            {t.vehicleSeries && !['ALL', 'UNIT', ...catalog.vehicleTypes.map((x) => x.code)].includes(t.vehicleSeries) && <option>{t.vehicleSeries}</option>}
           </select>
         </label>
         <label>

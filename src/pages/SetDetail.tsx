@@ -12,6 +12,7 @@ import { categoryRepo, DEFAULT_CATEGORIES, findingRepo, newProtocol, protocolRep
 import { AssignDialog } from '../components/AssignDialog';
 import { isAssignedTo, nokBlocks, protocolGroups, unassignedGroups } from '../lib/protocolLogic';
 import { fitsUnit } from '../lib/protocolCode';
+import { getCatalog } from '../lib/catalog';
 import { autoProtocols } from '../lib/autoPackage';
 import type { ProtocolSummary, Template, Trainset, TrainsetMeta, VehicleIdentity } from '../types';
 import { SetProgress } from './Dashboard';
@@ -172,7 +173,7 @@ export function SetDetail() {
   const currentCategory = categories.find((c) => c.name === category) || categories[0];
   // Šablóny pre vybrané vozidlo, kategóriu a jednotku súpravy (protokoly 661.x sa v súprave 660 neponúkajú).
   const forSubject = templatesFor(active, selectedVehicle).filter(
-    (t) => (!t.categories?.length || t.categories.includes(currentCategory.name)) && fitsUnit(t, s.series),
+    (t) => (!t.categories?.length || t.categories.includes(currentCategory.name)) && fitsUnit(t, s),
   );
   // Šablóna, ktorá je už k vozidlu (alebo jednotke) v tejto kategórii pridelená, sa druhýkrát pridať nedá.
   const assigned = (t: Template) => {
@@ -318,11 +319,16 @@ export function SetDetail() {
 
   const patchVehicle = (vid: string, patch: Partial<VehicleIdentity>) =>
     draft && setDraft({ ...draft, vehicles: draft.vehicles.map((v) => (v.id === vid ? { ...v, ...patch } : v)) });
-  const addVehicle = () => {
+  /** Pridá vozidlo typu z číselníka (prázdne označenie = vyplní sa ručne). */
+  const addVehicle = (code: string) => {
     const base = draft || metaOf(s);
+    const type = getCatalog().vehicleTypes.find((x) => x.code === code);
     setDraft({
       ...base,
-      vehicles: [...base.vehicles, { id: uid(), roleCode: '', label: 'Nové vozidlo', vehicleType: '', series: s.series, serialNumber: '', uic: '' }],
+      vehicles: [
+        ...base.vehicles,
+        { id: uid(), roleCode: code, label: code || 'Nové vozidlo', vehicleType: type?.name || '', series: code || s.series, serialNumber: '', uic: '' },
+      ],
     });
   };
   const list = (draft?.vehicles || s.vehicles) as VehicleIdentity[];
@@ -347,9 +353,23 @@ export function SetDetail() {
           )
         )}
         {can('set.manage') && (
-          <button type="button" className="secondary" onClick={addVehicle}>
-            + Pridať vozidlo
-          </button>
+          <select
+            value=""
+            aria-label="Pridať vozidlo"
+            className="addVehicleSelect"
+            onChange={(e) => e.target.value && addVehicle(e.target.value === '-' ? '' : e.target.value)}
+          >
+            <option value="">+ Pridať vozidlo…</option>
+            {getCatalog()
+              .vehicleTypes.filter((t) => !list.some((v) => v.roleCode === t.code))
+              .map((t) => (
+                <option key={t.code} value={t.code}>
+                  {t.code}
+                  {t.name ? ` – ${t.name}` : ''}
+                </option>
+              ))}
+            <option value="-">Iné (vyplniť ručne)</option>
+          </select>
         )}
         {!draft && can('set.delete') && (
           <button type="button" className="danger" onClick={deleteSet} disabled={action.busy}>

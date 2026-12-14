@@ -1,15 +1,15 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Shell } from '../components/Shell';
-import { Checks, ErrorBox, Notice, Select } from '../components/ui';
+import { Checks, ErrorBox, Select } from '../components/ui';
 import { dictionaries as d } from '../dictionaries';
-import { useAction, useAsync } from '../lib/hooks';
+import { getCatalog, unitTypeOf, vehicleTypeOf } from '../lib/catalog';
+import { useAction, useCatalog } from '../lib/hooks';
 import { now, uid } from '../lib/ids';
-import { UNIT_ROLES } from '../lib/templateDefaults';
-import { requirePermission } from '../lib/session';
-import { autoProtocols } from '../lib/autoPackage';
-import { categoryRepo, newProtocol, packageRepo, templateRepo, trainsetRepo, vehicleNumbers } from '../repository';
-import type { ProtocolInstance, Trainset, VehicleIdentity } from '../types';
+import { can } from '../lib/permissions';
+import { requirePermission, useSession } from '../lib/session';
+import { trainsetRepo } from '../repository';
+import type { Trainset, VehicleCatalog, VehicleIdentity } from '../types';
 
 export function validateSet(s: Pick<Trainset, 'name' | 'customer' | 'orderNumber' | 'vehicles'>): string {
   const missing: string[] = [];
@@ -26,92 +26,65 @@ export function validateSet(s: Pick<Trainset, 'name' | 'customer' | 'orderNumber
   return parts.join(' ');
 }
 
-/** Vozidlá jednotky podľa radu: 661 nemá vložený vozeň VV6. */
-const unitVehicles = (series: string): VehicleIdentity[] =>
-  UNIT_ROLES.filter((r) => !(series === '661' && r === 'VV6')).map((r) => ({
-    id: uid(),
-    roleCode: r,
-    label: r,
-    vehicleType: r.startsWith('HV') ? 'Hnací vozeň' : 'Vložený vozeň',
-    series: r,
-    serialNumber: '',
-    uic: '',
-  }));
+/** Nové vozidlo súpravy podľa typu z číselníka. */
+const vehicleOfType = (code: string, catalog: VehicleCatalog): VehicleIdentity => ({
+  id: uid(),
+  roleCode: code,
+  label: code,
+  vehicleType: vehicleTypeOf(code, catalog)?.name || '',
+  series: code,
+  serialNumber: '',
+  uic: '',
+});
+
+/** Vozidlá jednotky podľa radu z číselníka (napr. 661 = HV5, VV5, HV6). */
+const unitVehicles = (series: string, catalog: VehicleCatalog): VehicleIdentity[] =>
+  (unitTypeOf(series, catalog)?.vehicles || []).map((code) => vehicleOfType(code, catalog));
 
 export function NewSet() {
   const n = useNavigate();
+  const me = useSession();
+  const catalog = useCatalog();
   const stamp = now();
-  const [s, setS] = useState<Trainset>({
-    id: uid(),
-    name: '',
-    customer: '',
-    orderNumber: '',
-    orderTypes: [],
-    orderScopes: [],
-    ecmF2: '',
-    series: '660',
-    status: 'active',
-    vehicles: unitVehicles('660'),
-    protocolIndex: {},
-    createdAt: stamp,
-    updatedAt: stamp,
+  const [s, setS] = useState<Trainset>(() => {
+    const first = getCatalog().unitTypes[0]?.series || '';
+    return {
+      id: uid(),
+      name: '',
+      customer: '',
+      orderNumber: '',
+      orderTypes: [],
+      orderScopes: [],
+      ecmF2: '',
+      series: first,
+      status: 'active',
+      vehicles: unitVehicles(first, getCatalog()),
+      protocolIndex: {},
+      createdAt: stamp,
+      updatedAt: stamp,
+    };
   });
-  const [packageId, setPackageId] = useState<string>();
-  const [autoCats, setAutoCats] = useState<string[]>();
-  const cats = useAsync(() => categoryRepo.list(), []);
   const action = useAction();
-  const lists = useAsync(() => Promise.all([packageRepo.list(), templateRepo.list()]), []);
-  const packages = (lists.data?.[0] || []).filter((x) => x.status === 'active');
-  const templates = (lists.data?.[1] || []).filter((x) => x.status === 'active');
-  const selectedPackageId = packageId ?? '';
-  const categoryList = cats.data || [];
-  // Automatický balík: predvolene prvá kategória (napr. vstupné kontroly) – protokoly sa vyberú podľa kódu a vozidiel.
-  const chosenCats = autoCats ?? categoryList.slice(0, 1).map((c) => c.name);
-  const auto = autoProtocols(templates, s, categoryList.filter((c) => chosenCats.includes(c.name)));
   const vehicle = (id: string, p: Partial<VehicleIdentity>) => setS({ ...s, vehicles: s.vehicles.map((v) => (v.id === id ? { ...v, ...p } : v)) });
+  const unitLabel = (series: string) => {
+    const u = unitTypeOf(series, catalog);
+    return u?.name ? `${u.series} – ${u.name}` : series;
+  };
 
+  // Protokoly do súpravy pridávajú majstri v jej detaile – PM zakladá len zákazku a vozidlá.
   const save = () =>
     action.run(async () => {
-      const user = requirePermission('set.manage');
+      requirePermission('set.manage');
       const problem = validateSet(s);
       if (problem) throw new Error(problem);
-      const pack = packages.find((x) => x.id === selectedPackageId);
-      const skipped: string[] = [];
-      const protocols: ProtocolInstance[] = [];
-      const categories = categoryList.length ? categoryList : await categoryRepo.list().catch(() => []);
-      for (const a of auto)
-        protocols.push(
-          newProtocol(s.id, a.template, a.vehicleId, protocols.length + 1, user.name, { category: a.category, numbers: vehicleNumbers(s, a.vehicleId) }),
-        );
-      for (const item of [...(pack?.items || [])].sort((a, b) => a.order - b.order)) {
-        const template = templates.find((t) => t.id === item.templateId);
-        if (!template) {
-          skipped.push(`šablóna ${item.templateId} nie je aktívna`);
-          continue;
-        }
-        const vehicleId = item.target === 'UNIT' ? undefined : s.vehicles.find((v) => v.roleCode === item.target)?.id;
-        if (item.target !== 'UNIT' && !vehicleId) {
-          skipped.push(`${template.code} – v súprave chýba vozidlo ${item.target}`);
-          continue;
-        }
-        // Kategória: prvá kategória šablóny, inak prvá (vstupná). Ten istý protokol k tomu istému vozidlu sa vytvorí len raz.
-        const catName = template.categories?.[0] || categories[0]?.name || 'Vstupný';
-        const category = categories.find((c) => c.name === catName) || { name: catName };
-        if (protocols.some((x) => x.templateId === template.id && (x.vehicleId || '') === (vehicleId || '') && x.protocolType === category.name)) {
-          skipped.push(`${template.code} – už je pridaný (vytvorí sa raz)`);
-          continue;
-        }
-        protocols.push(newProtocol(s.id, template, vehicleId, protocols.length + 1, user.name, { category, numbers: vehicleNumbers(s, vehicleId) }));
-      }
-      if (skipped.length && !window.confirm(`Niektoré protokoly z balíka sa nevytvoria:\n${skipped.join('\n')}\n\nPokračovať?`)) return;
-      await trainsetRepo.create({ ...s, updatedAt: now() }, protocols);
+      if (!s.vehicles.length) throw new Error('Súprava musí mať aspoň jedno vozidlo.');
+      await trainsetRepo.create({ ...s, updatedAt: now() }, []);
       n(`/sets/${s.id}`, { replace: true });
     });
 
   return (
     <Shell title="Nová zákazka / súprava">
-      <ErrorBox message={action.error || lists.error} />
-      {lists.loading && <Notice>Načítavam balíky protokolov…</Notice>}
+      <ErrorBox message={action.error} onClose={() => action.setError('')} />
       <div className="form grid2">
         <label>
           Označenie súpravy
@@ -122,54 +95,45 @@ export function NewSet() {
           <input value={s.orderNumber} onChange={(e) => setS({ ...s, orderNumber: e.target.value })} />
         </label>
         <Select label="Zákazník" value={s.customer} set={(x) => setS({ ...s, customer: x })} options={d.customers} />
-        <Select
-          label="Rad jednotky"
-          value={s.series}
-          set={(x) => {
-            // 661 nemá VV6; pri zmene radu sa zachovajú už zadané údaje vozidiel.
-            const next = unitVehicles(x).map((nv) => s.vehicles.find((v) => v.roleCode === nv.roleCode) || nv);
-            setS({ ...s, series: x, vehicles: next });
-          }}
-          options={d.series}
-        />
-        <fieldset className="checkSet autoCats">
-          <legend>Automaticky pridať protokoly kategórií</legend>
-          {categoryList.map((c) => (
-            <label className="check" key={c.name}>
-              <input
-                type="checkbox"
-                checked={chosenCats.includes(c.name)}
-                onChange={(e) => setAutoCats(e.target.checked ? [...chosenCats, c.name] : chosenCats.filter((x) => x !== c.name))}
-              />
-              {c.name}
-            </label>
-          ))}
-          <small>
-            {chosenCats.length
-              ? `Vytvorí sa ${auto.length} protokolov – všetky aktívne protokoly zvolených kategórií pre rad ${s.series || '—'} a vozidlá ${s.vehicles.map((v) => v.roleCode).join(', ')} (podľa kódu protokolu).`
-              : 'Protokoly sa nepridajú automaticky – pridáte ich v detaile súpravy.'}
-          </small>
-        </fieldset>
         <label>
-          Ručný balík (voliteľne)
-          <select value={selectedPackageId} onChange={(e) => setPackageId(e.target.value)}>
-            <option value="">Bez ručného balíka</option>
-            {packages.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.code} – {x.name}
+          Jednotka (rad)
+          <select
+            value={s.series}
+            onChange={(e) => {
+              const x = e.target.value;
+              // Vozidlá podľa zloženia jednotky; už zadané údaje vozidiel rovnakého označenia sa zachovajú.
+              const next = unitVehicles(x, catalog).map((nv) => s.vehicles.find((v) => v.roleCode === nv.roleCode) || nv);
+              setS({ ...s, series: x, vehicles: next });
+            }}
+          >
+            <option value="">Vyberte</option>
+            {catalog.unitTypes.map((u) => (
+              <option key={u.series} value={u.series}>
+                {unitLabel(u.series)} ({u.vehicles.join(', ')})
               </option>
             ))}
           </select>
+          {can(me, 'catalog.manage') && (
+            <small>
+              Iná jednotka alebo vozidlo? Doplňte ich v <Link to="/catalog">Vozidlá a jednotky</Link>.
+            </small>
+          )}
         </label>
         <Checks label="Druh zákazky" values={d.orderTypes} selected={s.orderTypes} set={(x) => setS({ ...s, orderTypes: x })} />
         <Checks label="Rozsah zákazky" values={d.orderScopes} selected={s.orderScopes} set={(x) => setS({ ...s, orderScopes: x })} />
         <Select label="ECM F2" value={s.ecmF2} set={(x) => setS({ ...s, ecmF2: x })} options={d.ecmF2} />
       </div>
       <h2>Vozidlá súpravy</h2>
+      <p className="subjectLine">
+        Vozidlá sa predvyplnia podľa jednotky; vozidlo sa dá odobrať alebo pridať. Protokoly do súpravy pridávajú majstri v jej detaile.
+      </p>
       <div className="vehicleGrid">
         {s.vehicles.map((v) => (
           <section key={v.id}>
-            <h3>{v.roleCode}</h3>
+            <h3>
+              {v.roleCode}
+              {v.vehicleType && <small> • {v.vehicleType}</small>}
+            </h3>
             <label>
               Výrobné číslo
               <input value={v.serialNumber} onChange={(e) => vehicle(v.id, { serialNumber: e.target.value })} />
@@ -186,14 +150,35 @@ export function NewSet() {
               Číslo protokolu <small>(nepovinné)</small>
               <input value={v.protocolNumber || ''} onChange={(e) => vehicle(v.id, { protocolNumber: e.target.value })} />
             </label>
+            <button type="button" className="danger small" onClick={() => setS({ ...s, vehicles: s.vehicles.filter((x) => x.id !== v.id) })}>
+              Odobrať vozidlo
+            </button>
           </section>
         ))}
+      </div>
+      <div className="toolbar">
+        <select
+          value=""
+          aria-label="Pridať vozidlo"
+          className="addVehicleSelect"
+          onChange={(e) => e.target.value && setS({ ...s, vehicles: [...s.vehicles, vehicleOfType(e.target.value, catalog)] })}
+        >
+          <option value="">+ Pridať vozidlo…</option>
+          {catalog.vehicleTypes
+            .filter((t) => !s.vehicles.some((v) => v.roleCode === t.code))
+            .map((t) => (
+              <option key={t.code} value={t.code}>
+                {t.code}
+                {t.name ? ` – ${t.name}` : ''}
+              </option>
+            ))}
+        </select>
       </div>
       <div className="actions">
         <button type="button" className="secondary" onClick={() => n('/')}>
           Zrušiť
         </button>
-        <button type="button" onClick={save} disabled={action.busy || lists.loading}>
+        <button type="button" onClick={save} disabled={action.busy}>
           {action.busy ? 'Vytváram…' : 'Vytvoriť súpravu'}
         </button>
       </div>

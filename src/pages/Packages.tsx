@@ -4,12 +4,12 @@ import { Shell } from '../components/Shell';
 import { ErrorBox, Notice, NotFound, TEMPLATE_STATUS_LABEL } from '../components/ui';
 import { useAction, useAsync } from '../lib/hooks';
 import { now, uid } from '../lib/ids';
-import { UNIT_ROLES } from '../lib/templateDefaults';
+import { vehicleCodes } from '../lib/catalog';
 import { packageRepo, templateRepo } from '../repository';
 import type { PackageTarget, ProtocolPackage, Template } from '../types';
 
 const targetFor = (t: Template): PackageTarget =>
-  t.header.subjectType === 'vehicle_unit' ? 'UNIT' : (UNIT_ROLES as readonly string[]).includes(t.vehicleSeries) ? (t.vehicleSeries as PackageTarget) : 'HV5';
+  t.header.subjectType === 'vehicle_unit' ? 'UNIT' : vehicleCodes().includes(t.vehicleSeries) ? t.vehicleSeries : vehicleCodes()[0] || 'UNIT';
 
 export function PackageList() {
   const n = useNavigate();
@@ -175,7 +175,7 @@ export function PackageEditor() {
               value={x.target}
               onChange={(e) => setItem({ ...item, items: item.items.map((y) => (y.id === x.id ? { ...y, target: e.target.value as PackageTarget } : y)) })}
             >
-              {UNIT_ROLES.map((r) => (
+              {[...new Set([...vehicleCodes(), ...(x.target !== 'UNIT' ? [x.target] : [])])].map((r) => (
                 <option key={r}>{r}</option>
               ))}
               <option value="UNIT">Celá jednotka</option>
