@@ -107,11 +107,17 @@ export function TableBlock({
   light,
   onError,
   inspection,
+  rowLocked,
+  rowGroup,
 }: {
   table: TableDef | undefined;
   rows: FieldDef[];
   answers: Record<string, Answer>;
   locked: boolean;
+  /** Riadok inej pracovnej skupiny – len na čítanie */
+  rowLocked?: (f: FieldDef) => boolean;
+  /** Názov skupiny riadku (pri protokole viacerých skupín) */
+  rowGroup?: (f: FieldDef) => string;
   change: (f: FieldDef, patch: Patch) => void;
   addPhotos: (f: FieldDef, blobs: Blob[]) => Promise<void>;
   removePhoto: (f: FieldDef, url: string) => void;
@@ -177,6 +183,7 @@ export function TableBlock({
         </thead>
         <tbody>
           {rows.map((f) => {
+            const lk = locked || !!rowLocked?.(f);
             const a = answers[f.id];
             const isNA = a?.result === 'NA';
             const cells = a?.cells || {};
@@ -191,17 +198,18 @@ export function TableBlock({
               change(f, { cells: next, result: tableRowResult(table, next) });
             };
             return [
-              <tr key={f.id} id={`field-${f.id}`} className={a?.result === 'NOK' ? 'fail' : a?.result === 'OK' ? 'pass' : ''}>
+              <tr key={f.id} id={`field-${f.id}`} className={`${a?.result === 'NOK' ? 'fail' : a?.result === 'OK' ? 'pass' : ''}${lk && !locked ? ' foreign' : ''}`}>
                 {columns.map((c) => (
                   <td key={c.id} data-label={columnHeader(c)} className={isInputColumn(c) ? 'inputCell' : 'fixedCell'}>
                     {c.kind === 'fixed' && (f.cells?.[c.id] || '')}
+                    {rowGroup && c === columns[0] && <small className="rowGroup">{rowGroup(f)}</small>}
                     {c.kind === 'image' &&
                       (f.referenceImages?.[0] ? (
                         <img className="pictogram" src={f.referenceImages[0].dataUrl} alt={f.referenceImages[0].caption || c.label} onClick={() => light(f.referenceImages![0].dataUrl)} />
                       ) : (
                         f.cells?.[c.id] || ''
                       ))}
-                    {isInputColumn(c) && (isNA ? <span className="naText">N/A</span> : <InputCell c={c} value={cells[c.id]} disabled={locked} onChange={(v) => setCell(c, v)} />)}
+                    {isInputColumn(c) && (isNA ? <span className="naText">N/A</span> : <InputCell c={c} value={cells[c.id]} disabled={lk} onChange={(v) => setCell(c, v)} />)}
                   </td>
                 ))}
                 {showResult && (
@@ -220,7 +228,7 @@ export function TableBlock({
                       )}
                     </div>
                   )}
-                  {anyNA && f.allowNA && !locked && (
+                  {anyNA && f.allowNA && !lk && (
                     <button
                       type="button"
                       className={`naToggle small${isNA ? ' active na' : ''}`}
@@ -234,7 +242,7 @@ export function TableBlock({
                 )}
                 <td data-label="Foto" className={need > photos.length ? 'photoNeeded' : ''}>
                   {!showResult && a?.updatedBy && <small className="whoFilled" title={a.updatedBy}>{a.updatedByPn || a.updatedBy}</small>}
-                  {!locked && <PhotoButton label="+" required={need > 0} onPhotos={(b) => addPhotos(f, b)} onError={onError} />}
+                  {!lk && <PhotoButton label="+" required={need > 0} onPhotos={(b) => addPhotos(f, b)} onError={onError} />}
                   {(photos.length > 0 || q.length > 0) && <small>{photos.length + q.length}</small>}
                 </td>
               </tr>,
@@ -248,11 +256,11 @@ export function TableBlock({
                         rows={2}
                         placeholder={`Popis nezhody – ${f.label}`}
                         value={a.note || ''}
-                        disabled={locked}
+                        disabled={lk}
                         onCommit={(v) => change(f, { note: v.trim() === '' ? undefined : v })}
                       />
                     )}
-                    <PhotoStrip photos={photos} queued={q} onOpen={light} onRemove={(url) => removePhoto(f, url)} disabled={locked} />
+                    <PhotoStrip photos={photos} queued={q} onOpen={light} onRemove={(url) => removePhoto(f, url)} disabled={lk} />
                     {need > photos.length && <small className="required">Povinná fotografia: minimálne {need}</small>}
                   </td>
                 </tr>

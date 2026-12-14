@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  choiceResult,
   DEFAULT_NDT_METHODS,
   evaluate,
   formatNumber,
@@ -103,10 +104,13 @@ export function Field({
   light,
   onError,
   inspection,
+  groupTag,
 }: {
   f: FieldDef;
   a?: Answer;
   locked: boolean;
+  /** Pracovná skupina bodu (zobrazí sa pri protokole viacerých skupín) */
+  groupTag?: string;
   change: (p: Patch) => void;
   addPhotos: (blobs: Blob[]) => Promise<void>;
   removePhoto: (url: string) => void;
@@ -153,7 +157,7 @@ export function Field({
         </b>
         <span className="fieldBadges">
           {inspection && <span className={`badge tk${inspection.confirmed ? ' done' : ''}`}>Kontrolný bod TK</span>}
-          {f.profession && <span className="badge prof" title="Kód profesie">{f.profession}</span>}
+          {groupTag && <span className="badge prof" title="Pracovná skupina bodu">{groupTag}</span>}
           {a?.result && <span className={`badge ${a.result.toLowerCase()}`}>{a.result === 'NA' ? 'N/A' : a.result}</span>}
           {a?.updatedBy && (
             <span className="whoFilled" title={`Vyplnil ${a.updatedBy}${a.updatedAt ? `, ${new Date(a.updatedAt).toLocaleString('sk-SK')}` : ''}`}>
@@ -236,7 +240,7 @@ export function Field({
               type={f.type === 'datetime' ? 'datetime-local' : f.type}
               value={textValue}
               disabled={locked}
-              onChange={(e) => change({ value: e.target.value || undefined })}
+              onChange={(e) => change({ value: e.target.value || undefined, result: choiceResult(f, e.target.value || undefined) })}
             />
           )}
           {naButton}
