@@ -4,10 +4,18 @@ service cloud.firestore {
     // Pilot: prístup má každý prihlásený (anonymný) používateľ. Pred produkciou nahradiť rolami.
     function signedIn() { return request.auth != null; }
 
-    match /templates/{id} { allow read, write: if signedIn(); }
+    match /templates/{id} {
+      allow read, write: if signedIn();
+      // História verzií šablóny (v0.12)
+      match /versions/{versionId} { allow read, write: if signedIn(); }
+    }
+    // Šablóny sprievodiek opravy (v0.12)
+    match /travelerTemplates/{id} { allow read, write: if signedIn(); }
     match /trainsets/{id} {
       allow read, write: if signedIn();
       match /protocols/{protocolId} { allow read, write: if signedIn(); }
+      // Vyplnené sprievodky vozidiel a jednotky (v0.12)
+      match /travelers/{travelerId} { allow read, write: if signedIn(); }
     }
     match /protocolPackages/{id} { allow read, write: if signedIn(); }
     match /findings/{id} { allow read, write: if signedIn(); }

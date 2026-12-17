@@ -23,6 +23,9 @@ Pri prvom spustení s prázdnou databázou sa vytvorí účet administrátora.
 - každý protokol má kópiu šablóny z času vytvorenia (neskoršie úpravy šablóny ho nemenia),
 - tlačový výstup s nameranými hodnotami, meradlami, podpismi a fotodokumentáciou,
 - import šablóny z Excelu (predloha `public/EVY-Predloha-importu-protokolu.xlsx`),
+- verzie šablón s históriou (nová verzia pri zmene aktívneho protokolu, prechod nezačatých protokolov),
+- sprievodky opravy vozidla a jednotky: prehľad činností so stavom protokolov, potvrdzovanie riadkov, tlač
+  (import z Excelu, predloha `public/EVY-Predloha-importu-sprievodky.xlsx`),
 - evidencia chýb s číslovaním TK-RR-NNNN, workflow opravy a overenia a históriou.
 
 ## Vývoj

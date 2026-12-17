@@ -1,5 +1,50 @@
 # CHANGELOG
 
+## v0.12.0-alpha.1
+Postrehy po v0.11 (body 1–7) a nová sprievodka opravy (bod 8).
+
+**Sprievodka opravy vozidla a jednotky (nové)**
+- Správa protokolov → **Sprievodky opráv** (TPV): import sprievodky z Excelu (aj viac súborov naraz; rovnaký kód sa
+  po potvrdení nahradí), náhľad, archivácia. Pri každej kapitole sa nastavuje **fáza** (Vstupné / Výstupné / bez) –
+  predvolene podľa názvu kapitoly „VSTUP…/VÝSTUP…“.
+- Detail súpravy: pri vozidle tlačidlo jeho sprievodky (podľa kódu, 660.8-000.S.01 → HV5), pri protokoloch celej
+  jednotky sprievodky jednotky radu súpravy (660.J-000.S.01a vstupné, 660.J-000.S.97 výstupné).
+- Riadok s kódom protokolu, ktorý je v aplikácii, ukazuje stav protokolu vozidla (nezačatý / rozpracovaný / na kontrole /
+  uzatvorený / nie je pridaný) s odkazom na protokol. Párovanie: kód + vozidlo (pri jednotke celá súprava) + kategória
+  protokolu podľa fázy kapitoly. Protokoly sa pridávajú ako doteraz cez kategórie.
+- Ostatné riadky sa potvrdzujú v sprievodke tlačidlom **Vykonané** (meno, os. č., dátum): skupina zo stĺpca Vykonal,
+  2300 / 23xx / všetky čaty = ktorýkoľvek majster, PMR = projektový manažér, 2600 = kontrolór TK, KOO a iné útvary
+  (1600, EAE, revízny technik…) = hlavný majster. Záznam mimo aplikácie (formuláre OIK, FTgZ19, kód bez šablóny)
+  môže potvrdiť aj hlavný majster. Pri „Predný č. / Zadný č.“ sa zapíše číslo.
+- **Kontroloval**: povinná len 100 % kontrola (napr. zádržné body „100%, PMR“); kontrolu nesmie podpísať ten, kto
+  činnosť vykonal. 5 % kontrola sa zatiaľ len zobrazuje.
+- **PP a podmienené riadky** ([#], [?]): majster skupiny rozhodne **Vykonať / Nevykonáva sa** (dôvod nepovinný);
+  nevykonávaný riadok je prečiarknutý.
+- Zádržné body sú zvýraznené s počtom nedokončených riadkov pred nimi. Filter „Len nedokončené“ a „Len čo môžem
+  potvrdiť ja“, prehľad hotových riadkov po kapitolách.
+- **Tlač** v rozložení Wordu (hlavička vozidla/jednotky, Vykonal a Kontroloval s dátumom, os. č. a menom).
+- Prvé potvrdenie založí sprievodku s kópiou šablóny – neskoršie zmeny šablóny už vyplnenú sprievodku nemenia.
+- Firestore: nové kolekcie `travelerTemplates` a `trainsets/{id}/travelers` (pravidlá v `firestore.rules`).
+
+**Verzie šablón protokolov (postreh 1)**
+- Uloženie zmeny **aktívneho** protokolu vytvorí novú verziu 1, 2, 3… (z „1.0“ bude 2), povinná poznámka k zmene,
+  dátum účinnosti = deň uloženia. Pole Verzia sa ručne nemení. Návrh sa ukladá bez zvýšenia verzie.
+- Rozpracované a uzatvorené protokoly ostávajú na svojej verzii. Pri uložení TPV jedným potvrdením prepne
+  **nezačaté** protokoly v súpravách na novú verziu (pridelenie, čísla a výberová kontrola ostanú; v histórii
+  protokolu „Prechod na novú verziu šablóny“).
+- Editor: **História verzií** (kto, kedy, verzia, poznámka, obdobie platnosti), náhľad starej verzie a **Obnoviť**
+  (načíta obsah do editora, uložením vznikne nová verzia). Firestore: `templates/{id}/versions`.
+
+**Ďalšie postrehy**
+- Tlač: okraje 15 mm vľavo a vpravo, tabuľky nikdy nepresiahnu šírku strany (2).
+- Uzatvorený vstupný protokol: „Protokol potvrdil majster (…)“ namiesto kontrolóra TK (3).
+- Administrátor nemá Moje úlohy ani počítadlo v hlavičke (4).
+- Upraviť zákazku: karta vozidla len „HV5 • Hnací vozeň“ + výrobné číslo, UIC, č. hlásenia, č. protokolu;
+  pri ručnom vozidle Označenie a Druh; upozornenie pri odstránení vozidla v potvrdení (5).
+- Majster môže odstrániť **nezačaté** protokoly svojej skupiny, aj hromadne („Odstrániť vybrané (n)“ vedľa
+  „Prideliť vybrané“); začaté, uzatvorené a protokoly iných skupín sa preskočia (6).
+- Viacriadkový text v bunkách tabuliek a v názvoch bodov (ako vo Worde) – v editore pole s viacerými riadkami (7).
+
 ## v0.11.0-alpha.3
 - **Vozidlá a jednotky (číselník, PM a admin)**: nová stránka v menu. Typy vozidiel (typové označenie výrobcu, druh,
   nepovinná predpona kódu protokolov, napr. 660.8 = HV5) a jednotky (rad, názov, zloženie a poradie vozidiel;
