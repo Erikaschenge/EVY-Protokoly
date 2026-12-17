@@ -1,11 +1,11 @@
-# Zoznam súborov – v0.12.0-alpha.1 (zmeny oproti v0.11.0-alpha.3)
+# Zoznam súborov – v0.12.0-alpha.2 (zmeny oproti v0.11.0-alpha.3)
 
 ## Nové súbory
 - public/EVY-Predloha-importu-sprievodky.xlsx – predloha importu sprievodky
 - src/lib/templateVersion.ts, src/lib/templateVersion.test.ts – verzie šablón
-- src/lib/traveler.ts, src/lib/travelerImport.ts, src/lib/traveler.test.ts – sprievodka (logika, import, testy)
+- src/lib/traveler.ts, src/lib/travelerImport.ts, src/lib/travelerEdit.ts, src/lib/traveler.test.ts – sprievodka (logika, import, editor, testy)
 - src/services/travelerImport.ts – čítanie Excelu sprievodky
-- src/pages/Travelers.tsx – správa šablón sprievodiek (TPV)
+- src/pages/Travelers.tsx – správa a editor šablón sprievodiek (TPV)
 - src/pages/TravelerPage.tsx – sprievodka v súprave a jej tlač
 
 ## Zmenené súbory

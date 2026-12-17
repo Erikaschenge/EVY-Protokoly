@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## v0.12.0-alpha.2
+- **Editor sprievodky** (Sprievodky opráv → Upraviť / + Nová sprievodka / Duplikovať): hlavička (kód, názov, druh,
+  verzia z dňa, stav, poznámky a legenda), kapitoly (číslo, názov, fáza, poradie, odstránenie) a riadky (číslo, činnosť,
+  záznam, Vykonal, Kontroloval; vložiť pod, kopírovať, posunúť, odstrániť, poznámka). Štítky pod riadkom ukazujú, ako
+  ho aplikácia chápe (protokol / mimo aplikácie / PP / podmienka / zádržný bod / povinná kontrola). Veľká sprievodka sa
+  otvorí so zbalenými kapitolami.
+- Nová sprievodka a kópia sú **návrh** – v súpravách sa zobrazí až po aktivácii (pri aktivácii sa kontroluje úplnosť).
+- Po uložení upravenej sprievodky alebo nahradení importom aplikácia ponúkne **aktualizovať už začaté sprievodky**
+  v súpravách: potvrdené riadky ostanú, doplnené riadky pribudnú. Nahradenie importom zachová stav šablóny.
+- Zádržný bod sa určuje podľa textu „Zádržný bod…“ (nie podľa čísla x.99 – 72.99 „Poškodené diely…“ nie je zádržný bod)
+  a počet nedokončených riadkov pred ním sa počíta len v jeho kapitole.
+
 ## v0.12.0-alpha.1
 Postrehy po v0.11 (body 1–7) a nová sprievodka opravy (bod 8).
 
