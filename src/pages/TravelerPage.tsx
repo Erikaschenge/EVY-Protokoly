@@ -245,9 +245,8 @@ export function TravelerPage() {
                           </td>
                         </tr>
                       );
-                    const openBefore = info.holdPoint
-                      ? all.slice(0, all.indexOf(r)).filter((x) => !isComplete(x.status)).length
-                      : 0;
+                    // Zádržný bod kontroluje svoju kapitolu – počítajú sa len nedokončené riadky pred ním v tej istej kapitole.
+                    const openBefore = info.holdPoint ? rows.slice(0, rows.indexOf(r)).filter((x) => !isComplete(x.status)).length : 0;
                     const decider = info.decision && canDecide(me, info, groups);
                     return (
                       <tr key={info.row.id} className={`trav-${status}${info.holdPoint ? ' holdPoint' : ''}`}>
@@ -256,7 +255,7 @@ export function TravelerPage() {
                           {info.row.activity}
                           {info.holdPoint && (
                             <small className="holdHint">
-                              Zádržný bod{openBefore ? ` – pred ním je ešte ${openBefore} nedokončených riadkov` : ' – predchádzajúce riadky sú hotové'}
+                              Zádržný bod{openBefore ? ` – v kapitole je pred ním ešte ${openBefore} nedokončených riadkov` : ' – riadky kapitoly pred ním sú hotové'}
                             </small>
                           )}
                         </td>
