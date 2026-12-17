@@ -207,7 +207,8 @@ export type TravelerTemplate = {
   kind: 'vehicle' | 'unit';
   /** Verzia šablóny z dňa (z Wordu) */
   effectiveDate?: string;
-  status: 'active' | 'archived';
+  /** Návrh sa v súpravách nezobrazuje; archivovaná tiež nie */
+  status: 'draft' | 'active' | 'archived';
   /** Úvodné poznámky a legenda ([#], [?]…) */
   notes?: string[];
   chapters: TravelerChapter[];

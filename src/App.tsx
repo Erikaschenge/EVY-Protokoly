@@ -21,7 +21,7 @@ import { TasksPage } from './pages/Tasks';
 import { SetDetail } from './pages/SetDetail';
 import { TemplateEditor } from './pages/TemplateEditor';
 import { TemplateList } from './pages/Templates';
-import { TravelerList, TravelerTemplatePage } from './pages/Travelers';
+import { TravelerEditor, TravelerList } from './pages/Travelers';
 import { TravelerPage, TravelerPrint } from './pages/TravelerPage';
 import { UsersPage } from './pages/Users';
 
@@ -85,7 +85,8 @@ export default function App() {
       <Route path="/sets/:sid/traveler/:tid/:vid" element={<TravelerPage />} />
       <Route path="/sets/:sid/traveler/:tid/:vid/print" element={<TravelerPrint />} />
       <Route path="/travelers" element={templates(<TravelerList />)} />
-      <Route path="/travelers/:id" element={templates(<TravelerTemplatePage />)} />
+      <Route path="/travelers/new" element={templates(<TravelerEditor />)} />
+      <Route path="/travelers/:id" element={templates(<TravelerEditor />)} />
       <Route path="/templates" element={templates(<TemplateList />)} />
       <Route path="/templates/new" element={templates(<TemplateEditor />)} />
       <Route path="/templates/:id" element={templates(<TemplateEditor />)} />

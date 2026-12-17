@@ -764,9 +764,11 @@ export const travelerTemplateRepo = {
     const snap = await getDoc(travelerTemplateRef(d, id));
     return snap.exists() ? { ...(snap.data() as TravelerTemplate), id } : undefined;
   },
-  async save(t: TravelerTemplate, user?: string) {
+  async save(t: TravelerTemplate, user?: string): Promise<TravelerTemplate> {
     const d = await ready();
-    await write(setDoc(travelerTemplateRef(d, t.id), stripUndefined({ ...t, updatedAt: now(), updatedBy: user || t.updatedBy })));
+    const saved = stripUndefined({ ...t, updatedAt: now(), updatedBy: user || t.updatedBy });
+    await write(setDoc(travelerTemplateRef(d, t.id), saved));
+    return saved;
   },
   async remove(id: string) {
     const d = await ready();
@@ -779,6 +781,35 @@ export const travelerRepo = {
     const d = await ready();
     const snap = await getDocs(collection(d, 'trainsets', sid, 'travelers'));
     return snap.docs.map((x) => ({ ...(x.data() as TravelerInstance), id: x.id }));
+  },
+  /** Už založené (začaté) sprievodky podľa šablóny vo všetkých súpravách, ktoré majú staršiu kópiu šablóny. */
+  async outdated(t: TravelerTemplate): Promise<TravelerInstance[]> {
+    const d = await ready();
+    const sets = await trainsetRepo.list();
+    const out: TravelerInstance[] = [];
+    for (const s of sets) {
+      const snap = await getDocs(query(collection(d, 'trainsets', s.id, 'travelers'), where('templateId', '==', t.id)));
+      for (const x of snap.docs) {
+        const inst = { ...(x.data() as TravelerInstance), id: x.id };
+        if (inst.templateSnapshot?.updatedAt !== t.updatedAt) out.push(inst);
+      }
+    }
+    return out;
+  },
+  /**
+   * Prechod začatých sprievodiek na aktuálnu podobu šablóny: potvrdené riadky ostanú (kľúč = ID riadku),
+   * nové riadky pribudnú, odstránené sa prestanú zobrazovať.
+   */
+  async upgrade(list: TravelerInstance[], t: TravelerTemplate, user: string): Promise<number> {
+    const d = await ready();
+    const stamp = now();
+    for (let i = 0; i < list.length; i += 400) {
+      const batch = writeBatch(d);
+      for (const inst of list.slice(i, i + 400))
+        batch.update(travelerRef(d, inst.trainsetId, inst.id), 'templateSnapshot', stripUndefined(t), 'updatedAt', stamp, 'updatedBy', user);
+      await write(batch.commit());
+    }
+    return list.length;
   },
   /** Priebežné sledovanie sprievodky – podpisy kolegov sa zobrazia hneď. */
   subscribe(sid: string, id: string, next: (t: TravelerInstance | null) => void, fail: (e: Error) => void): () => void {

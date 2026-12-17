@@ -483,3 +483,21 @@ textarea.cellText{min-height:38px;resize:vertical;padding:6px 8px;line-height:1.
 .travPrintTable{table-layout:fixed}.travPrint .headerTable{font-size:13px}@media print{.travPrint .headerTable{font-size:9.5pt}}
 @media (min-width:821px){.travTable th:nth-child(5):last-child{width:18%}}
 .versionDialog .assignTable td{vertical-align:top}
+/* Editor sprievodky (v0.12.0-alpha.2) */
+.travEditChapter{background:#fff;border:1px solid #dbe4ea;border-radius:10px;margin:8px 0}
+.travEditHead{display:flex;gap:8px;align-items:center;padding:8px 10px;background:#f3f7fa;border-radius:10px;flex-wrap:wrap}
+.travEditHead .linkButton{font-size:18px;color:#183b59}
+.travEditHead .numInput{width:70px}.travEditHead .nameInput{flex:1;min-width:240px;font-weight:600}.travEditHead select{width:auto}
+.travEditHead .travCount{margin-left:0}
+.travEditTable{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
+.travEditTable th{text-align:left;font-size:12px;color:#536676;padding:5px 6px;border-bottom:1px solid #dbe4ea}
+.travEditTable th:nth-child(1){width:74px}.travEditTable th:nth-child(2){width:34%}.travEditTable th:nth-child(3){width:15%}.travEditTable th:nth-child(4){width:15%}.travEditTable th:nth-child(5){width:13%}.travEditTable th:nth-child(6){width:170px}
+.travEditTable td{padding:4px 6px;border-bottom:1px solid #edf1f4;vertical-align:top}
+.travEditTable input,.travEditTable textarea{padding:5px 7px;font-size:13px;line-height:1.3;resize:vertical}
+.travEditTable .rowActions{white-space:nowrap}.travEditTable .rowActions button{padding:3px 7px;margin:0 1px}
+.travHints{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px}.travHints .catTag{font-weight:400}
+.travEditAdd{justify-content:flex-start;margin:8px 10px}
+.travEditTools{justify-content:flex-start;align-items:center}.travEditTools .muted{font-style:normal;margin-right:auto}
+.chapterActions{display:inline-flex;gap:3px;margin-left:auto}.chapterActions button{padding:3px 8px}
+.travEditHead .travCount{white-space:nowrap}
+.travEditForm{align-items:start}.travEditForm label{align-content:start}
