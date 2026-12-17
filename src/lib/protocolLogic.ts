@@ -1,4 +1,5 @@
-import type { Answer, ApprovalMode, EvalRule, FieldDef, NdtItem, ProtocolInstance, ProtocolSummary, Signature, TableColumn, TableDef, Template } from '../types';
+import type { AppUser, Answer, ApprovalMode, EvalRule, FieldDef, NdtItem, ProtocolInstance, ProtocolSummary, Signature, TableColumn, TableDef, Template } from '../types';
+import { can, inMyGroups } from './permissions';
 
 export const DEFAULT_NDT_METHODS = ['VT', 'MT', 'UT', 'PT'];
 const MAX_QUANTITY = 100;
@@ -315,6 +316,15 @@ export function unassignedGroups(p: Pick<ProtocolSummary, 'pointGroups' | 'assig
   const list = p.assignees || [];
   if (list.some((a) => !a.groupId)) return [];
   return (p.pointGroups || []).filter((g) => !list.some((a) => a.groupId === g));
+}
+
+/**
+ * Smie používateľ odstrániť protokol? Hlavný majster / TPV / admin akýkoľvek; majster len nezačatý protokol svojej skupiny
+ * (žiadny vyplnený bod – stav „Nezačatý“).
+ */
+export function canDeleteProtocol(user: AppUser | null | undefined, p: Pick<ProtocolSummary, 'status' | 'groupId' | 'groupIds'>): boolean {
+  if (can(user, 'protocol.delete')) return true;
+  return can(user, 'protocol.deleteUnstarted') && p.status === 'not_started' && inMyGroups(user, p.groupIds || p.groupId);
 }
 
 /** Je protokol pridelený tomuto používateľovi (za ktorúkoľvek skupinu)? */

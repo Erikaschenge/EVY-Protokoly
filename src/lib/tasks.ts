@@ -22,7 +22,8 @@ export const TASK_SECTION: Record<TaskKind, string> = {
 
 /** Úlohy používateľa podľa jeho roly a pracovných skupín. */
 export function tasksFor(user: AppUser | null | undefined, sets: Trainset[], findings: Finding[]): Task[] {
-  if (!user) return [];
+  // Administrátor úlohy z procesu nemá (má všetky oprávnenia, úlohy by sa mu zbierali zo všetkých rolí).
+  if (!user || user.role === 'admin') return [];
   const tasks: Task[] = [];
   const setName = (id: string) => sets.find((s) => s.id === id)?.name || 'Neznáma súprava';
   const findingTask = (kind: TaskKind, f: Finding): Task => ({
