@@ -152,7 +152,7 @@ export function Field({
     <article className={`field${a?.result === 'NOK' ? ' fail' : ''}${a?.result === 'OK' ? ' pass' : ''}`}>
       <div className="fieldhead">
         <b>
-          {f.label}
+          <span className="preserveLines">{f.label}</span>
           {f.required && <span className="requiredMark" title="Povinný bod"> *</span>}
         </b>
         <span className="fieldBadges">
