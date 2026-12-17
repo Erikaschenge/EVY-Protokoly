@@ -1,4 +1,4 @@
-# Zoznam súborov – v0.12.0-alpha.2 (zmeny oproti v0.11.0-alpha.3)
+# Zoznam súborov – v0.12.0-alpha.4 (zmeny oproti v0.11.0-alpha.3)
 
 ## Nové súbory
 - public/EVY-Predloha-importu-sprievodky.xlsx – predloha importu sprievodky
@@ -14,7 +14,7 @@
 - src/App.tsx, src/types.ts, src/repository.ts, src/styles.css
 - src/components/Field.tsx
 - src/lib/permissions.ts, protocolLogic.ts, tasks.ts
-- src/pages/PrintView.tsx, ProtocolPage.tsx, SetDetail.tsx, Tasks.tsx, TemplateEditor.tsx, Templates.tsx
+- src/pages/PrintView.tsx, ProtocolPage.tsx, SetDetail.tsx, Tasks.tsx, TemplateEditor.tsx, Templates.tsx, Users.tsx
 
 ## Odstránené súbory
 - žiadne

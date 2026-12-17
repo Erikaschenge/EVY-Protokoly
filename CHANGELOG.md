@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## v0.12.0-alpha.4
+- **Sprievodka – kto čo potvrdzuje nastavuje admin pri používateľovi** (Používatelia → pri používateľovi
+  „Sprievodka opravy – potvrdzuje“): podľa role (predvolené) alebo vlastné – 2300 / celá výroba, riadky všetkých
+  skupín, PMR, ZSSK, 2600, KOO, iné útvary a externí, záznamy mimo aplikácie (OIK, FTgZ19…) a ďalšie označenia
+  (napr. 1600, EAE). Riadky vlastnej skupiny potvrdzuje majster vždy. Predvolené: majster 2300; hlavný majster 2300,
+  všetky skupiny, KOO, iné útvary, záznamy mimo aplikácie; PM PMR a ZSSK; kontrolór TK 2600; TPV len náhľad.
+  Prehľad oprávnení rolí ukazuje aj predvolené oprávnenia sprievodky.
+- **Pracovník sprievodku neotvára** (nové oprávnenie „Otvárať sprievodky opravy“: majster, hlavný majster, PM,
+  kontrolór TK, TPV, admin) – tlačidlá sprievodiek sa mu v súprave nezobrazia, riadky skupiny potvrdzuje majster.
+- Správa používateľov: zaškrtávacie polia skupín a Aktívny sú v jednom riadku s textom.
+
+## v0.12.0-alpha.3
+- **Vpisovacie riadky sprievodky**: pri riadku s údajom (napr. 71.1 / 124.1 „Predný č.“, „Zadný č.“) je v stĺpci
+  Záznam pole na vpísanie – uloží sa po opustení poľa alebo Enter (kto a kedy vpísal je v bubline). Vpisuje ten, kto
+  môže riadok potvrdiť; po kontrole už len hlavný majster a admin. Pri potvrdení bez vpísaného údaju sa aplikácia
+  spýta. V tlači je údaj v stĺpci Záznam. Údaje vpísané vo v0.12.0-alpha.1/2 pri potvrdení sa zobrazia ďalej.
+- Editor sprievodky: pri riadku zaškrtávacie pole **„vpisuje sa údaj“** (text v Zázname je názov údaju, napr.
+  „Č. podvozku“); automaticky zapnuté pri zázname končiacom „č.“. Import: nový stĺpec **„Vpisuje sa“** (áno / nie /
+  prázdne = automaticky). Predlohy sprievodiek 660 a predloha importu doplnené o tento stĺpec.
+
 ## v0.12.0-alpha.2
 - **Editor sprievodky** (Sprievodky opráv → Upraviť / + Nová sprievodka / Duplikovať): hlavička (kód, názov, druh,
   verzia z dňa, stav, poznámky a legenda), kapitoly (číslo, názov, fáza, poradie, odstránenie) a riadky (číslo, činnosť,
