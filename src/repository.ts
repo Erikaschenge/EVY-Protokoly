@@ -42,6 +42,10 @@ import type {
   Signature,
   Template,
   Trainset,
+  TemplateVersion,
+  TravelerInstance,
+  TravelerRowState,
+  TravelerTemplate,
   TrainsetMeta,
   VehicleCatalog,
   WorkGroup,
@@ -111,6 +115,17 @@ async function externalizeImages<T>(value: T, folder: string): Promise<T> {
 
 const templateRef = (d: Firestore, id: string) => doc(d, 'templates', id);
 
+/** História verzií odstránenej šablóny (ak sa nedá načítať, napr. bez pravidiel v0.12, šablóna sa aj tak odstráni). */
+async function removeVersions(d: Firestore, ids: string[]) {
+  try {
+    const refs: DocumentReference[] = [];
+    for (const id of ids) refs.push(...(await getDocs(collection(d, 'templates', id, 'versions'))).docs.map((x) => doc(d, 'templates', id, 'versions', x.id)));
+    await deleteDocs(d, refs);
+  } catch (error) {
+    console.warn('Históriu verzií sa nepodarilo odstrániť', error);
+  }
+}
+
 export const templateRepo = {
   async list(): Promise<Template[]> {
     const d = await ready();
@@ -141,6 +156,7 @@ export const templateRepo = {
     const d = await ready();
     // Obrázky šablóny sa zámerne nemažú: odkazujú na ne kópie šablóny v existujúcich protokoloch.
     await write(writeBatch(d).delete(templateRef(d, id)).commit());
+    await removeVersions(d, [id]);
   },
   /** Hromadné odstránenie šablón (po dávkach); protokoly v súpravách majú vlastnú kópiu šablóny a ostanú. */
   async removeMany(ids: string[]) {
@@ -150,6 +166,45 @@ export const templateRepo = {
       for (const id of ids.slice(i, i + 400)) batch.delete(templateRef(d, id));
       await write(batch.commit());
     }
+    await removeVersions(d, ids);
+  },
+  /**
+   * Nová verzia aktívnej šablóny: predchádzajúca podoba sa uloží do histórie (templates/{id}/versions)
+   * a šablóna sa prepíše novou verziou – jedným zápisom.
+   */
+  async saveNewVersion(previous: Template, next: Template, user?: string): Promise<Template> {
+    const d = await ready();
+    const stamp = now();
+    const prepared = await externalizeImages({ ...next, updatedAt: stamp, updatedBy: user || next.updatedBy }, `templates/${next.id}`);
+    const old: TemplateVersion = {
+      id: `v${previous.version}-${Date.now()}`,
+      version: previous.version,
+      savedAt: previous.updatedAt,
+      savedBy: previous.updatedBy,
+      changeNote: previous.changeNote,
+      replacedAt: stamp,
+      template: previous,
+    };
+    const batch = writeBatch(d);
+    batch.set(doc(d, 'templates', next.id, 'versions', old.id), stripUndefined(old));
+    batch.set(templateRef(d, next.id), stripUndefined(prepared));
+    await write(batch.commit());
+    return prepared;
+  },
+  /** Predchádzajúce verzie šablóny, najnovšie prvé. */
+  async versions(id: string): Promise<TemplateVersion[]> {
+    const d = await ready();
+    const snap = await getDocs(collection(d, 'templates', id, 'versions'));
+    return snap.docs.map((x) => ({ ...(x.data() as TemplateVersion), id: x.id })).sort((a, b) => b.replacedAt.localeCompare(a.replacedAt));
+  },
+  /** Nezačaté protokoly v súpravách, ktoré používajú túto šablónu (kandidáti na prechod na novú verziu). */
+  async unstartedProtocols(templateId: string): Promise<{ trainsetId: string; protocolId: string }[]> {
+    const sets = await trainsetRepo.list();
+    return sets.flatMap((s) =>
+      Object.values(s.protocolIndex)
+        .filter((p) => p.templateId === templateId && p.status === 'not_started')
+        .map((p) => ({ trainsetId: s.id, protocolId: p.id })),
+    );
   },
   async duplicate(item: Template, user?: string): Promise<Template> {
     const copy: Template = {
@@ -159,6 +214,7 @@ export const templateRepo = {
       name: `${item.name} – kópia`,
       status: 'draft',
       version: '1',
+      changeNote: undefined,
       updatedAt: now(),
       fields: item.fields.map((f) => ({ ...f, id: uid() })),
     };
@@ -538,6 +594,21 @@ export const protocolRepo = {
     batch.update(trainsetRef(d, p.trainsetId), new FieldPath('protocolIndex', p.id), stripUndefined(summarize(next)), 'updatedAt', stamp);
     await write(batch.commit());
   },
+  /**
+   * Prechod nezačatých protokolov na novú verziu šablóny (ponúka TPV pri uložení novej verzie).
+   * Preskočí protokol, ktorý medzitým niekto začal vypĺňať; pridelenie, čísla a výberová kontrola ostanú.
+   */
+  async upgradeTemplate(items: { trainsetId: string; protocolId: string }[], t: Template, user: string): Promise<number> {
+    let moved = 0;
+    for (const it of items) {
+      const p = await this.get(it.trainsetId, it.protocolId);
+      if (!p || p.status !== 'not_started' || Object.keys(p.answers).length) continue;
+      if (p.templateSnapshot?.version === t.version && p.templateSnapshot?.updatedAt === t.updatedAt) continue;
+      await this.transition(p, { templateSnapshot: t }, 'upgraded', user, `verzia ${p.templateSnapshot?.version || '?'} → ${t.version}`);
+      moved++;
+    }
+    return moved;
+  },
   async addPhotos(p: ProtocolInstance, fieldId: string, blobs: Blob[]) {
     await queuePhotos(protocolDocPath(p.trainsetId, p.id), ['answers', fieldId, 'photos'], `trainsets/${p.trainsetId}`, blobs, `${p.id}_`);
   },
@@ -660,6 +731,7 @@ export const trainsetRepo = {
   async remove(id: string) {
     const d = await ready();
     const protocols = await getDocs(collection(d, 'trainsets', id, 'protocols'));
+    const travelers = await getDocs(collection(d, 'trainsets', id, 'travelers'));
     const findings = await getDocs(query(collection(d, 'findings'), where('trainsetId', '==', id)));
     await removeQueuedFor(`trainsets/${id}`);
     for (const f of findings.docs) await findingRepo.remove({ ...(f.data() as Finding), id: f.id });
@@ -668,11 +740,86 @@ export const trainsetRepo = {
       await Promise.all(urls.map(deleteStorageUrl));
     }
     await deleteStorageFolder(`trainsets/${id}`);
-    await deleteDocs(d, [...protocols.docs.map((p) => protocolRef(d, id, p.id)), trainsetRef(d, id)]);
+    await deleteDocs(d, [...protocols.docs.map((p) => protocolRef(d, id, p.id)), ...travelers.docs.map((x) => travelerRef(d, id, x.id)), trainsetRef(d, id)]);
   },
   async countFindings(id: string): Promise<number> {
     const d = await ready();
     return (await getDocs(query(collection(d, 'findings'), where('trainsetId', '==', id)))).docs.length;
+  },
+};
+
+// ---------------------------------------------------------------- sprievodky opravy
+
+const travelerTemplateRef = (d: Firestore, id: string) => doc(d, 'travelerTemplates', id);
+const travelerRef = (d: Firestore, sid: string, id: string) => doc(d, 'trainsets', sid, 'travelers', id);
+
+export const travelerTemplateRepo = {
+  async list(): Promise<TravelerTemplate[]> {
+    const d = await ready();
+    const snap = await getDocs(collection(d, 'travelerTemplates'));
+    return snap.docs.map((x) => ({ ...(x.data() as TravelerTemplate), id: x.id })).sort((a, b) => a.code.localeCompare(b.code, 'sk'));
+  },
+  async get(id: string): Promise<TravelerTemplate | undefined> {
+    const d = await ready();
+    const snap = await getDoc(travelerTemplateRef(d, id));
+    return snap.exists() ? { ...(snap.data() as TravelerTemplate), id } : undefined;
+  },
+  async save(t: TravelerTemplate, user?: string) {
+    const d = await ready();
+    await write(setDoc(travelerTemplateRef(d, t.id), stripUndefined({ ...t, updatedAt: now(), updatedBy: user || t.updatedBy })));
+  },
+  async remove(id: string) {
+    const d = await ready();
+    await deleteDocs(d, [travelerTemplateRef(d, id)]);
+  },
+};
+
+export const travelerRepo = {
+  async list(sid: string): Promise<TravelerInstance[]> {
+    const d = await ready();
+    const snap = await getDocs(collection(d, 'trainsets', sid, 'travelers'));
+    return snap.docs.map((x) => ({ ...(x.data() as TravelerInstance), id: x.id }));
+  },
+  /** Priebežné sledovanie sprievodky – podpisy kolegov sa zobrazia hneď. */
+  subscribe(sid: string, id: string, next: (t: TravelerInstance | null) => void, fail: (e: Error) => void): () => void {
+    let unsubscribe: () => void = () => undefined;
+    let cancelled = false;
+    ready().then(
+      (d) => {
+        if (cancelled) return;
+        unsubscribe = onSnapshot(travelerRef(d, sid, id), (snap) => next(snap.exists() ? { ...(snap.data() as TravelerInstance), id } : null), fail);
+      },
+      (e: Error) => fail(e),
+    );
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  },
+  /**
+   * Zapíše stav jedného riadku. Prvý zápis založí sprievodku s kópiou šablóny (ďalšie zmeny šablóny ju neovplyvnia).
+   * Riadok sa prepisuje celý cez cestu poľa, takže súčasné podpisy kolegov v iných riadkoch sa neprepíšu.
+   */
+  async setRow(
+    sid: string,
+    id: string,
+    create: Omit<TravelerInstance, 'rows' | 'createdAt' | 'updatedAt'> | null,
+    rowId: string,
+    state: TravelerRowState | null,
+    user: string,
+  ) {
+    const d = await ready();
+    const stamp = now();
+    const r = travelerRef(d, sid, id);
+    const exists = (await getDoc(r)).exists();
+    if (!exists) {
+      if (!create) throw new Error('Sprievodka neexistuje.');
+      await write(
+        setDoc(r, stripUndefined({ ...create, rows: state ? { [rowId]: state } : {}, createdAt: stamp, updatedAt: stamp, updatedBy: user })),
+      );
+      return;
+    }
+    await write(updateDoc(r, new FieldPath('rows', rowId), state ? stripUndefined(state) : deleteField(), 'updatedAt', stamp, 'updatedBy', user));
   },
 };
 

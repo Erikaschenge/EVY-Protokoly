@@ -21,6 +21,8 @@ import { TasksPage } from './pages/Tasks';
 import { SetDetail } from './pages/SetDetail';
 import { TemplateEditor } from './pages/TemplateEditor';
 import { TemplateList } from './pages/Templates';
+import { TravelerList, TravelerTemplatePage } from './pages/Travelers';
+import { TravelerPage, TravelerPrint } from './pages/TravelerPage';
 import { UsersPage } from './pages/Users';
 
 export class Boundary extends React.Component<{ children: React.ReactNode }, { error?: Error }> {
@@ -80,6 +82,10 @@ export default function App() {
       <Route path="/sets/:id" element={<SetDetail />} />
       <Route path="/sets/:sid/protocol/:pid" element={<ProtocolPage />} />
       <Route path="/sets/:sid/protocol/:pid/print" element={<PrintView />} />
+      <Route path="/sets/:sid/traveler/:tid/:vid" element={<TravelerPage />} />
+      <Route path="/sets/:sid/traveler/:tid/:vid/print" element={<TravelerPrint />} />
+      <Route path="/travelers" element={templates(<TravelerList />)} />
+      <Route path="/travelers/:id" element={templates(<TravelerTemplatePage />)} />
       <Route path="/templates" element={templates(<TemplateList />)} />
       <Route path="/templates/new" element={templates(<TemplateEditor />)} />
       <Route path="/templates/:id" element={templates(<TemplateEditor />)} />

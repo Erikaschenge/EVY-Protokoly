@@ -109,6 +109,8 @@ export type Template = {
   name: string;
   vehicleSeries: string;
   version: string;
+  /** Čo sa zmenilo v tejto verzii (povinné pri novej verzii aktívneho protokolu) */
+  changeNote?: string;
   status: TemplateStatus;
   description: string;
   header: HeaderDefinition;
@@ -171,10 +173,82 @@ export type Answer = {
 };
 export type ProtocolHistoryEntry = {
   id: string;
-  action: 'created' | 'closed' | 'reopened' | 'submitted' | 'approved' | 'returned' | 'spot_checked' | 'assigned' | 'repeated';
+  action: 'created' | 'closed' | 'reopened' | 'submitted' | 'approved' | 'returned' | 'spot_checked' | 'assigned' | 'repeated' | 'upgraded';
   note?: string;
   createdAt: string;
   user?: string;
+};
+// ---------------------------------------------------------------- sprievodka opravy
+
+/** Fáza kapitoly sprievodky – určuje, ktoré protokoly (podľa kategórie Vstup…/Výstup…) sa k riadku párujú. */
+export type TravelerPhase = 'in' | 'out';
+/** Riadok sprievodky – texty sú uložené tak, ako sú vo Worde (tlač), význam sa z nich odvodzuje pri zobrazení. */
+export type TravelerRow = {
+  /** Stabilné ID (z čísla riadku), bez bodiek */
+  id: string;
+  /** Číslo činnosti, napr. „51.3“; prázdne pri podriadku */
+  number: string;
+  activity: string;
+  /** „Záznam číslo (príloha sprievodky)“ – kód protokolu, externý formulár, „-“ alebo text */
+  record: string;
+  /** „Vykonal, samokontrola“, napr. „PP-100%, 2312 / 100%, 2318“ */
+  executor: string;
+  /** „Kontroloval“, napr. „5%, 2300 / 5%, 2600“ */
+  control: string;
+  /** Poznámka namiesto činnosti (riadok „-“ vo Worde) */
+  note?: boolean;
+};
+export type TravelerChapter = { id: string; number: string; name: string; phase?: TravelerPhase; rows: TravelerRow[] };
+/** Šablóna sprievodky opravy vozidla alebo jednotky (travelerTemplates/{id}). */
+export type TravelerTemplate = {
+  id: string;
+  code: string;
+  name: string;
+  kind: 'vehicle' | 'unit';
+  /** Verzia šablóny z dňa (z Wordu) */
+  effectiveDate?: string;
+  status: 'active' | 'archived';
+  /** Úvodné poznámky a legenda ([#], [?]…) */
+  notes?: string[];
+  chapters: TravelerChapter[];
+  updatedAt: string;
+  updatedBy?: string;
+};
+/** Podpis jedného políčka „Vykonal“ alebo „Kontroloval“. */
+export type TravelerSign = Signature & { userId?: string; note?: string };
+export type TravelerRowState = {
+  /** PP / podmienený riadok: rozhodnutie majstra */
+  decision?: 'perform' | 'skip';
+  decidedBy?: TravelerSign;
+  /** Podpisy „Vykonal“ podľa poradia časti (oddelené „/“) */
+  done?: Record<string, TravelerSign>;
+  /** Podpisy „Kontroloval“ (len povinné 100 % kontroly) podľa poradia časti */
+  checked?: Record<string, TravelerSign>;
+};
+/** Vyplnená sprievodka (trainsets/{sid}/travelers/{templateId}__{vehicleId|unit}). */
+export type TravelerInstance = {
+  id: string;
+  trainsetId: string;
+  templateId: string;
+  vehicleId?: string;
+  templateSnapshot: TravelerTemplate;
+  rows: Record<string, TravelerRowState>;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy?: string;
+};
+
+/** Predchádzajúca verzia šablóny (templates/{id}/versions/{versionId}). */
+export type TemplateVersion = {
+  id: string;
+  version: string;
+  /** Kedy a kto túto verziu uložil (platila od) */
+  savedAt: string;
+  savedBy?: string;
+  changeNote?: string;
+  /** Kedy ju nahradila novšia verzia */
+  replacedAt: string;
+  template: Template;
 };
 /** Protokol je uložený v podkolekcii trainsets/{trainsetId}/protocols/{id}. */
 export type ProtocolInstance = {
