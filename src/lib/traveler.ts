@@ -1,6 +1,7 @@
 import type {
   AppUser,
   ProtocolStatus,
+  Role,
   ProtocolSummary,
   Trainset,
   TravelerPhase,
@@ -12,7 +13,7 @@ import type {
   WorkGroup,
 } from '../types';
 import { getCatalog } from './catalog';
-import { inMyGroups } from './permissions';
+import { can, inMyGroups } from './permissions';
 import { parseProtocolCode } from './protocolCode';
 
 /*
@@ -62,16 +63,52 @@ export function parseSlots(text: string | undefined): Slot[] {
     });
 }
 
-/** Čo znamená skupina v stĺpci (na zobrazenie). */
+// ---------------------------------------------------------------- kto čo potvrdzuje (nastavuje admin pri používateľovi)
+
+/** Oprávnenia v sprievodke. Riadky skupiny (2309, 2312…) potvrdzuje navyše vždy majster tej skupiny. */
+export const TRAVELER_RIGHTS: { key: string; label: string }[] = [
+  { key: '2300', label: '2300 / 23xx / všetky čaty – celá výroba' },
+  { key: 'GROUPS', label: 'Riadky všetkých skupín (2309, 2312…), nielen vlastných' },
+  { key: 'PMR', label: 'PMR – projektový manažér' },
+  { key: 'ZSSK', label: 'ZSSK – kontrola zákazníkom (zapisuje sa za zákazníka)' },
+  { key: '2600', label: '2600 – kontrolór TK' },
+  { key: 'KOO', label: 'KOO – kooperácia' },
+  { key: 'OTHER', label: 'Iné útvary a externí (1600, 2200, EAE, EWE, revízny technik…)' },
+  { key: 'EXT', label: 'Záznamy mimo aplikácie (OIK, FTgZ19…) – potvrdiť, že sú vyplnené' },
+];
+const RIGHT_KEYS = TRAVELER_RIGHTS.map((r) => r.key);
+
+/** Predvolené oprávnenia podľa role (keď ich admin pri používateľovi nezmenil). */
+export const DEFAULT_TRAVELER_RIGHTS: Record<Role, string[]> = {
+  worker: [],
+  foreman: ['2300'],
+  head_foreman: ['2300', 'GROUPS', 'KOO', 'OTHER', 'EXT'],
+  inspector: ['2600'],
+  project_manager: ['PMR', 'ZSSK'],
+  tpv: [],
+  admin: RIGHT_KEYS,
+};
+
+/** Sprievodku otvárajú majstri, hl. majster, PM, kontrolór TK, TPV (náhľad) a admin – pracovník nie. */
+export const canViewTraveler = (user: AppUser | null | undefined) => can(user, 'traveler.view');
+
+/** Oprávnenia používateľa v sprievodke (nastavené adminom, inak podľa role). */
+export function travelerRightsOf(user: AppUser | null | undefined): string[] {
+  if (!user) return [];
+  if (user.role === 'admin') return RIGHT_KEYS;
+  return user.travelerRights ?? DEFAULT_TRAVELER_RIGHTS[user.role] ?? [];
+}
+
+/** Čo znamená označenie v stĺpci (na zobrazenie). */
 export function tokenLabel(token: string): string {
   const t = fold(token);
   if (t === 'pmr') return 'projektový manažér';
   if (t === 'zssk') return 'zákazník (zapisuje PM)';
   if (t === '2600') return 'kontrolór TK';
-  if (t === '2300' || t === '23xx' || t === 'vsetky caty') return 'výroba – ktorýkoľvek majster';
-  if (t === 'koo') return 'kooperácia – potvrdzuje hl. majster';
+  if (t === '2300' || t === '23xx' || t === 'vsetky caty') return 'celá výroba';
+  if (t === 'koo') return 'kooperácia';
   if (/^23\d\d$/.test(t)) return `skupina ${token}`;
-  return `${token} – potvrdzuje hl. majster`;
+  return `${token} – iný útvar`;
 }
 
 /** Pracovná skupina aplikácie k číslu zo sprievodky („2312“ → skupina s týmto číslom v názve). */
@@ -85,23 +122,26 @@ export function groupForCode(code: string, groups: WorkGroup[]): WorkGroup | und
 
 const PRODUCTION_WIDE = ['2300', '23xx', 'vsetky caty'];
 
-/** Smie používateľ podpísať časť s touto skupinou? */
+const NAMED = ['pmr', 'zssk', '2600', 'koo'];
+
+/** Smie používateľ podpísať časť s týmto označením? Podľa oprávnení pri používateľovi (inak podľa role). */
 export function canSignToken(user: AppUser | null | undefined, token: string, groups: WorkGroup[]): boolean {
-  if (!user || !user.active) return false;
+  if (!user || !user.active || !canViewTraveler(user)) return false;
   if (user.role === 'admin') return true;
+  const rights = new Set(travelerRightsOf(user).map(fold));
   const t = fold(token);
-  if (t === 'pmr' || t === 'zssk') return user.role === 'project_manager';
-  if (t === '2600') return user.role === 'inspector';
-  if (PRODUCTION_WIDE.includes(t)) return user.role === 'foreman' || user.role === 'head_foreman';
+  if (rights.has(t)) return true; // výslovne pridelené označenie (PMR, 2600, KOO, 1600, 2312…)
+  if (PRODUCTION_WIDE.includes(t)) return rights.has('2300');
   if (/^23\d\d$/.test(t)) {
-    if (user.role === 'head_foreman') return true;
-    if (user.role !== 'worker' && user.role !== 'foreman') return false;
+    if (rights.has('groups')) return true;
     const g = groupForCode(t, groups);
-    // Skupina v aplikácii nie je → potvrdí ktorýkoľvek majster.
-    return g ? inMyGroups(user, g.id) : user.role === 'foreman';
+    const foreman = user.role === 'foreman' || user.role === 'head_foreman';
+    // Riadky skupiny potvrdzuje jej majster; skupina, ktorá v aplikácii nie je → ako celá výroba.
+    return g ? foreman && inMyGroups(user, g.id) : rights.has('2300');
   }
-  // KOO, iné útvary a externí (1600, 2200, EAE, EWE, revízny technik…) – potvrdzuje hlavný majster.
-  return user.role === 'head_foreman';
+  if (NAMED.includes(t)) return false;
+  // Iné útvary a externí (1600, 2200, EAE, EWE, revízny technik…)
+  return rights.has('other');
 }
 
 // ---------------------------------------------------------------- význam riadku
@@ -129,9 +169,10 @@ export type RowInfo = {
 
 export function rowInfo(row: TravelerRow, knownCodes: Set<string>): RowInfo {
   const record = row.record.replace(/\s+/g, ' ').trim();
-  const codes = [...new Set(record.match(CODE_RE) || [])];
+  // Vpisovací riadok: nastavený v šablóne, inak automaticky „Predný č.“ (záznam končiaci „č.“).
+  const isTextValue = !row.note && (row.input ?? /č\.\s*$/.test(record));
+  const codes = isTextValue ? [] : [...new Set(record.match(CODE_RE) || [])];
   const protocolCodes = codes.filter((c) => knownCodes.has(c));
-  const isTextValue = /č\.\s*$/.test(record); // „Predný č.“ – údaj, ktorý sa zapíše pri potvrdení
   const rest = row.record
     .split(/\n|\s\/\s/)
     .map((x) => x.trim())
@@ -151,7 +192,7 @@ export function rowInfo(row: TravelerRow, knownCodes: Set<string>): RowInfo {
     condition,
     // Zádržný bod podľa textu („Zádržný bod - Kontrola…“), nie podľa čísla – x.99 býva aj „Poškodené diely…“.
     holdPoint: !row.note && /^z[aá]dr[zž]n[yý] bod/i.test(row.activity.trim()),
-    valueLabel: isTextValue ? record : undefined,
+    valueLabel: isTextValue ? (record && record !== '-' ? record : 'Údaj') : undefined,
   };
 }
 
@@ -228,8 +269,8 @@ export function travelerProgress(statuses: RowStatus[]): TravelerProgress {
 // ---------------------------------------------------------------- oprávnenia v riadku
 
 export function canSignSlot(user: AppUser | null | undefined, info: RowInfo, slot: Slot, groups: WorkGroup[]): boolean {
-  if (!user || !user.active) return false;
-  if (info.externalRecord && user.role === 'head_foreman') return true;
+  if (!user || !user.active || !canViewTraveler(user)) return false;
+  if (info.externalRecord && travelerRightsOf(user).includes('EXT')) return true;
   if (!slot.who.length) return ['foreman', 'head_foreman', 'admin'].includes(user.role);
   return slot.who.some((t) => canSignToken(user, t, groups));
 }
@@ -248,6 +289,23 @@ export function canDecide(user: AppUser | null | undefined, info: RowInfo, group
   if (user.role === 'admin' || user.role === 'head_foreman') return true;
   if (user.role !== 'foreman') return false;
   return info.slots.some((s) => s.who.some((t) => canSignToken(user, t, groups))) || !info.slots.length;
+}
+
+/** Vpísaný údaj riadku (staršie záznamy mali údaj v poznámke podpisu). */
+export const rowValue = (state: TravelerRowState | undefined): string =>
+  state?.value?.text ??
+  Object.values(state?.done || {})
+    .map((x) => x.note)
+    .filter(Boolean)
+    .join(', ');
+
+/** Vpisovať údaj smie ten, kto môže riadok potvrdiť; po kontrole už len hlavný majster a admin. */
+export function canEditValue(user: AppUser | null | undefined, info: RowInfo, state: TravelerRowState | undefined, groups: WorkGroup[]): boolean {
+  if (!user || !user.active || !canViewTraveler(user) || !info.valueLabel || state?.decision === 'skip') return false;
+  if (user.role === 'admin' || user.role === 'head_foreman') return true;
+  if (Object.keys(state?.checked || {}).length) return false;
+  const slots = info.slots.length ? info.slots : [{ key: '0', text: '', pct: 100, asNeeded: false, who: [] }];
+  return slots.some((s) => canSignSlot(user, info, s, groups));
 }
 
 /** Zrušiť podpis smie jeho autor (kým nie je skontrolované), hlavný majster a admin. */

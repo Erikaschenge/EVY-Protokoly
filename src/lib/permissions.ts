@@ -33,6 +33,7 @@ export type Permission =
   | 'finding.edit'
   | 'finding.assess'
   | 'finding.delete'
+  | 'traveler.view'
   | 'reports.export'
   | 'readiness.view'
   | 'groups.all'
@@ -60,6 +61,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'finding.edit': 'Upravovať údaje chýb',
   'finding.assess': 'Technické posúdenie a návrh riešenia',
   'finding.delete': 'Odstraňovať chyby',
+  'traveler.view': 'Otvárať sprievodky opravy (čo smie potvrdzovať, sa nastavuje pri používateľovi)',
   'reports.export': 'Sťahovať reporty',
   'readiness.view': 'Vidieť pripravenosť súprav na odovzdanie',
   'groups.all': 'Vidieť všetky pracovné skupiny',
@@ -67,7 +69,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
 };
 
 const WORKER: Permission[] = ['protocol.fill', 'protocol.close', 'finding.create', 'finding.fix'];
-const FOREMAN: Permission[] = [...WORKER, 'protocol.reopen', 'protocol.add', 'protocol.assign', 'protocol.confirm', 'protocol.deleteUnstarted', 'finding.assign', 'finding.edit'];
+const FOREMAN: Permission[] = [...WORKER, 'traveler.view', 'protocol.reopen', 'protocol.add', 'protocol.assign', 'protocol.confirm', 'protocol.deleteUnstarted', 'finding.assign', 'finding.edit'];
 const HEAD_FOREMAN: Permission[] = [...FOREMAN, 'protocol.delete', 'finding.delete', 'reports.export', 'readiness.view', 'groups.all'];
 
 /** Matica oprávnení. Zmena oprávnení je len úprava tohto zoznamu. */
@@ -75,9 +77,10 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   worker: WORKER,
   foreman: FOREMAN,
   head_foreman: HEAD_FOREMAN,
-  inspector: ['finding.create', 'finding.verify', 'protocol.approve', 'protocol.spotcheck', 'groups.all'],
-  project_manager: ['set.manage', 'set.delete', 'catalog.manage', 'finding.create', 'reports.export', 'readiness.view', 'groups.all'],
+  inspector: ['finding.create', 'finding.verify', 'protocol.approve', 'protocol.spotcheck', 'traveler.view', 'groups.all'],
+  project_manager: ['set.manage', 'set.delete', 'catalog.manage', 'finding.create', 'reports.export', 'readiness.view', 'traveler.view', 'groups.all'],
   tpv: [
+    'traveler.view',
     'protocol.add',
     'protocol.delete',
     'template.manage',

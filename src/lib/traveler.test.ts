@@ -5,6 +5,7 @@ import { canDeleteProtocol } from './protocolLogic';
 import {
   canCheckSlot,
   canDecide,
+  canEditValue,
   canSignSlot,
   canSignToken,
   matchProtocols,
@@ -12,6 +13,7 @@ import {
   phaseFromName,
   rowInfo,
   rowStatus,
+  rowValue,
   unitTravelers,
   vehicleTravelers,
 } from './traveler';
@@ -47,11 +49,12 @@ describe('sprievodka – stĺpce Vykonal / Kontroloval', () => {
     expect(parseSlots('100% 2312')[0].who).toEqual(['2312']);
     expect(parseSlots('_')).toEqual([]);
   });
-  it('kto podpisuje: skupina, 2300 = majster, PMR, 2600, KOO = hl. majster', () => {
-    expect(canSignToken(user('worker', ['g0']), '2312', groups)).toBe(true);
-    expect(canSignToken(user('worker', ['g1']), '2312', groups)).toBe(false);
-    expect(canSignToken(user('worker', ['g1']), '2323', groups)).toBe(true);
-    expect(canSignToken(user('worker', ['g0']), '2300', groups)).toBe(false);
+  it('kto podpisuje: majster skupiny, 2300 = majster, PMR, 2600, KOO = hl. majster; pracovník nie', () => {
+    expect(canSignToken(user('worker', ['g0']), '2312', groups)).toBe(false);
+    expect(canSignToken(user('foreman', ['g0']), '2312', groups)).toBe(true);
+    expect(canSignToken(user('foreman', ['g1']), '2312', groups)).toBe(false);
+    expect(canSignToken(user('foreman', ['g1']), '2323', groups)).toBe(true);
+    expect(canSignToken(user('tpv'), '2300', groups)).toBe(false);
     expect(canSignToken(user('foreman', ['g1']), '2300', groups)).toBe(true);
     expect(canSignToken(user('project_manager'), 'PMR', groups)).toBe(true);
     expect(canSignToken(user('foreman'), 'PMR', groups)).toBe(false);
@@ -61,6 +64,24 @@ describe('sprievodka – stĺpce Vykonal / Kontroloval', () => {
     // skupina, ktorá v aplikácii nie je → ktorýkoľvek majster
     expect(canSignToken(user('foreman', ['g0']), '2318', groups)).toBe(true);
     expect(canSignToken(user('worker', ['g0']), '2318', groups)).toBe(false);
+  });
+  it('oprávnenia nastavené adminom pri používateľovi', () => {
+    const hm = { ...user('head_foreman'), travelerRights: ['2300', 'GROUPS'] };
+    expect(canSignToken(hm, 'KOO', groups)).toBe(false);
+    expect(canSignToken(hm, '1600', groups)).toBe(false);
+    expect(canSignToken({ ...hm, travelerRights: ['OTHER'] }, '1600', groups)).toBe(true);
+    expect(canSignToken({ ...hm, travelerRights: ['1600'] }, '1600', groups)).toBe(true);
+    expect(canSignToken({ ...hm, travelerRights: ['1600'] }, 'EAE', groups)).toBe(false);
+    const pm = { ...user('project_manager'), travelerRights: ['PMR', 'KOO'] };
+    expect(canSignToken(pm, 'KOO', groups)).toBe(true);
+    expect(canSignToken(pm, 'ZSSK', groups)).toBe(false);
+    // TPV len náhľad, kým mu admin niečo nepovolí; pracovníkovi nepomôže ani nastavenie
+    expect(canSignToken({ ...user('tpv'), travelerRights: ['2600'] }, '2600', groups)).toBe(true);
+    expect(canSignToken({ ...user('worker', ['g0']), travelerRights: ['2300'] }, '2300', groups)).toBe(false);
+    // záznam mimo aplikácie: hl. majster predvolene áno, bez EXT nie
+    const ext = rowInfo(row({ record: 'p4_2_19_OIK-v1', executor: '100%, PMR' }), new Set());
+    expect(canSignSlot(user('head_foreman'), ext, ext.slots[0], groups)).toBe(true);
+    expect(canSignSlot(hm, ext, ext.slots[0], groups)).toBe(false);
   });
 });
 
@@ -77,6 +98,19 @@ describe('sprievodka – riadky', () => {
     expect(mixed.protocolCodes).toEqual(['660.J-803.P.01']);
     expect(mixed.externalRecord).toBe('660.J-803.Z.01');
     expect(rowInfo(row({ record: 'Predný č.' }), known).valueLabel).toBe('Predný č.');
+    // vpisovací riadok nastavený v šablóne / vypnutý
+    const inp = rowInfo(row({ record: 'Číslo podvozku', input: true }), known);
+    expect([inp.valueLabel, inp.externalRecord, inp.manual]).toEqual(['Číslo podvozku', undefined, true]);
+    expect(rowInfo(row({ record: 'Predný č.', input: false }), known).valueLabel).toBeUndefined();
+    expect(rowInfo(row({ record: '-', input: true }), known).valueLabel).toBe('Údaj');
+    expect(rowValue({ value: { text: 'LO564933', by: { name: 'x', at: '' } } })).toBe('LO564933');
+    expect(rowValue({ done: { '0': { name: 'x', at: '', note: 'LO1' } } })).toBe('LO1');
+    const pred = rowInfo(row({ record: 'Predný č.', executor: '100%, 2312' }), known);
+    expect(canEditValue(user('foreman', ['g0']), pred, undefined, groups)).toBe(true);
+    expect(canEditValue(user('foreman', ['g1']), pred, undefined, groups)).toBe(false);
+    expect(canEditValue(user('worker', ['g0']), pred, undefined, groups)).toBe(false);
+    expect(canEditValue(user('foreman', ['g0']), pred, { checked: { '0': { name: 'k', at: '' } } }, groups)).toBe(false);
+    expect(canEditValue(user('head_foreman'), pred, { decision: 'skip' }, groups)).toBe(false);
   });
   it('PP, podmienka, zádržný bod a povinná 100 % kontrola', () => {
     expect(rowInfo(row({ executor: 'PP-100%, 2312' }), known).decision).toBe(true);
@@ -148,6 +182,7 @@ describe('sprievodka – import', () => {
       { Typ: 'Kapitola', Číslo: '51', 'Pracovná činnosť': 'VSTUPNÉ SKÚŠKY VOZIDIEL' },
       { Číslo: '51.1', 'Pracovná činnosť': 'Meranie', 'Záznam číslo': '660.8-116.M.01', 'Vykonal, samokontrola': 'PP-100%, 2312' },
       { Typ: 'Kapitola', Číslo: '78', 'Pracovná činnosť': 'KOMISIA', 'Fáza kapitoly': 'Výstupné' },
+      { Číslo: '78.1', 'Pracovná činnosť': 'Číslo podvozku', 'Záznam číslo': 'Č. podvozku', 'Vykonal, samokontrola': '100%, 2312', 'Vpisuje sa': 'áno' },
     ],
   };
   it('kapitoly, fázy, ID riadkov a priradenie k vozidlu / jednotke', () => {
@@ -161,6 +196,7 @@ describe('sprievodka – import', () => {
     ]);
     expect(template.chapters[0].rows.map((r) => r.id)).toEqual(['r21_1', 'r21_1_s1', 'r21_1_n2']);
     expect(template.chapters[0].rows[2].note).toBe(true);
+    expect(template.chapters[2].rows[0].input).toBe(true);
     expect(vehicleTravelers([template], 'HV5', DEFAULT_CATALOG)).toHaveLength(1);
     expect(vehicleTravelers([template], 'VV5', DEFAULT_CATALOG)).toHaveLength(0);
     const unit = parseTravelerSheets({ ...sheets, Sprievodka: [{ 'Kód sprievodky': '660.J-000.S.97', Názov: 'Výstupné skúšky jednotky' }] }).template;

@@ -7,7 +7,8 @@ import { phaseFromName } from './traveler';
 /*
  * Import sprievodky z Excelu:
  *  hárok „Sprievodka“ – jeden riadok: Kód sprievodky, Názov, Druh (Vozidlo / Jednotka), Verzia šablóny z dňa, Poznámky
- *  hárok „Riadky“ – Typ (Kapitola / Činnosť / Poznámka), Číslo, Pracovná činnosť, Záznam číslo, Vykonal, Kontroloval, Fáza kapitoly
+ *  hárok „Riadky“ – Typ (Kapitola / Činnosť / Poznámka), Číslo, Pracovná činnosť, Záznam číslo, Vykonal, Kontroloval, Fáza kapitoly,
+ *  Vpisuje sa (áno = do Záznamu sa v sprievodke vpíše údaj, napr. „Predný č.“; prázdne = automaticky pri „… č.“)
  */
 
 export type TravelerImportResult = { template: TravelerTemplate; warnings: string[] };
@@ -113,6 +114,12 @@ export function parseTravelerSheets(sheets: Record<string, SheetRow[]>): Travele
     const note = typ === 'note';
     const row: TravelerRow = { id: nextId(note ? '' : number, note), number: note ? '' : number, activity, record, executor, control };
     if (note) row.note = true;
+    const input = norm(pick(r, 'Vpisuje sa', 'Vpisovací údaj'));
+    if (!note && input) {
+      if (['ano', 'a', 'x', '1', 'true'].includes(input)) row.input = true;
+      else if (['nie', 'n', '0', 'false'].includes(input)) row.input = false;
+      else warnings.push(`Riadok ${line}: „Vpisuje sa“ má byť áno alebo nie.`);
+    }
     chapters[chapters.length - 1].rows.push(row);
   });
   if (!chapters.length) errors.push('Hárok „Riadky“ neobsahuje žiadnu kapitolu.');
