@@ -197,6 +197,11 @@ export type TravelerRow = {
   control: string;
   /** Poznámka namiesto činnosti (riadok „-“ vo Worde) */
   note?: boolean;
+  /**
+   * Vpisovací riadok: „Záznam“ je názov údaju (napr. „Predný č.“), do ktorého sa v sprievodke vpíše hodnota.
+   * Bez nastavenia platí automaticky pre záznam končiaci „č.“; false = nikdy.
+   */
+  input?: boolean;
 };
 export type TravelerChapter = { id: string; number: string; name: string; phase?: TravelerPhase; rows: TravelerRow[] };
 /** Šablóna sprievodky opravy vozidla alebo jednotky (travelerTemplates/{id}). */
@@ -225,6 +230,8 @@ export type TravelerRowState = {
   done?: Record<string, TravelerSign>;
   /** Podpisy „Kontroloval“ (len povinné 100 % kontroly) podľa poradia časti */
   checked?: Record<string, TravelerSign>;
+  /** Vpísaný údaj vpisovacieho riadku (napr. číslo podvozku) a kto ho vpísal */
+  value?: { text: string; by: TravelerSign };
 };
 /** Vyplnená sprievodka (trainsets/{sid}/travelers/{templateId}__{vehicleId|unit}). */
 export type TravelerInstance = {
@@ -429,6 +436,11 @@ export type AppUser = {
   personalNumber?: string;
   /** Pracovné skupiny používateľa; bez skupiny vidí všetko */
   groupIds?: string[];
+  /**
+   * Čo smie potvrdzovať v sprievodke opravy (nastavuje admin): kľúče z TRAVELER_RIGHTS a ďalšie označenia
+   * zo stĺpcov Vykonal / Kontroloval (napr. „1600“). Nenastavené = predvolené podľa role.
+   */
+  travelerRights?: string[];
   createdAt: string;
   updatedAt: string;
 };

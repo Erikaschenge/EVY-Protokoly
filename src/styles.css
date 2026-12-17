@@ -501,3 +501,11 @@ textarea.cellText{min-height:38px;resize:vertical;padding:6px 8px;line-height:1.
 .chapterActions{display:inline-flex;gap:3px;margin-left:auto}.chapterActions button{padding:3px 8px}
 .travEditHead .travCount{white-space:nowrap}
 .travEditForm{align-items:start}.travEditForm label{align-content:start}
+.travValue{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;font-weight:400;margin-top:2px}.travValue span{color:#425563}
+.travValue input{width:auto;flex:1;min-width:110px;padding:5px 8px;font-weight:600}
+.travInputCheck{font-weight:400;font-size:12px;margin:3px 0 0;color:#425563}
+.travelerRights{display:flex;flex-direction:column;align-items:flex-start;gap:4px}.travelerRights .check{font-weight:400;margin:0}
+.travelerRights small{color:#5e6f7c;font-weight:400}.travelerExtra{font-weight:400;width:100%}.travelerExtra input{max-width:360px}
+.travelerRightsBox{grid-column:1/-1;font-weight:400}.travelerRightsBox>summary{cursor:pointer;color:#183b59;font-size:14px}
+.userRow label.check{display:inline-flex;align-items:center;gap:6px;font-weight:400}.userRow label.check input{width:auto;margin:0}
+.travelerRights label.check{display:flex}
