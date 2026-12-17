@@ -149,7 +149,8 @@ export function rowInfo(row: TravelerRow, knownCodes: Set<string>): RowInfo {
     checks: manual ? parseSlots(row.control).filter((s) => s.pct >= 100) : [],
     decision: !row.note && (slots.some((s) => s.asNeeded) || !!condition),
     condition,
-    holdPoint: !row.note && (/^z[aá]dr[zž]n[yý] bod/i.test(row.activity.trim()) || /\.99$/.test(row.number)),
+    // Zádržný bod podľa textu („Zádržný bod - Kontrola…“), nie podľa čísla – x.99 býva aj „Poškodené diely…“.
+    holdPoint: !row.note && /^z[aá]dr[zž]n[yý] bod/i.test(row.activity.trim()),
     valueLabel: isTextValue ? record : undefined,
   };
 }

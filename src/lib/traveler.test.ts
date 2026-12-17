@@ -15,6 +15,7 @@ import {
   unitTravelers,
   vehicleTravelers,
 } from './traveler';
+import { finalizeIds, move, newChapter, newRow, nextRowNumber, validateTraveler } from './travelerEdit';
 import { parseTravelerSheets } from './travelerImport';
 
 const user = (role: AppUser['role'], groupIds?: string[], id: string = role): AppUser => ({ id, name: id, role, active: true, groupIds, createdAt: '', updatedAt: '' });
@@ -83,6 +84,7 @@ describe('sprievodka – riadky', () => {
     const hold = rowInfo(row({ number: '75.99', activity: 'Zádržný bod - Kontrola', executor: '100%, 2600', control: '100%, PMR / 5%, 2600' }), known);
     expect(hold.holdPoint).toBe(true);
     expect(hold.checks.map((c) => c.who)).toEqual([['PMR']]);
+    expect(rowInfo(row({ number: '72.99', activity: 'Poškodené diely do mimoriadnej opravy' }), known).holdPoint).toBe(false);
   });
   it('stav riadku: podpis, kontrola, nevykonáva sa, protokol', () => {
     const i = rowInfo(row({ executor: '100%, 2312 / 100%, 2318', control: '100%, PMR' }), known);
@@ -179,5 +181,22 @@ describe('mazanie nezačatých protokolov majstrom', () => {
     expect(canDeleteProtocol(f, { status: 'not_started', groupId: 'g1' })).toBe(false);
     expect(canDeleteProtocol(user('worker', ['g0']), { status: 'not_started', groupId: 'g0' })).toBe(false);
     expect(canDeleteProtocol(user('head_foreman'), { status: 'closed', groupId: 'g1' })).toBe(true);
+  });
+});
+
+describe('editor sprievodky', () => {
+  it('nové riadky dostanú ID z čísla, existujúce si ID nechajú', () => {
+    const c = { ...newChapter('51'), name: 'VSTUPNÉ', rows: [{ ...row({ id: 'r51_1', number: '51.1' }) }] };
+    expect(nextRowNumber(c)).toBe('51.2');
+    const added = { ...newRow(), number: '51.2', activity: 'Nová' };
+    const sub = { ...newRow(), number: '', activity: 'Podriadok' };
+    const note = { ...newRow(true), activity: 'Pozn.' };
+    const renamed = { ...c.rows[0], number: '51.5' };
+    const t = finalizeIds({ id: 't', code: '660.8-000.S.01', name: 'S', kind: 'vehicle', status: 'draft', updatedAt: '', chapters: [{ ...c, rows: [renamed, added, sub, note] }] });
+    expect(t.chapters[0].rows.map((r) => r.id)).toEqual(['r51_1', 'r51_2', 'r51_2_s', 'r51_2_n']);
+    expect(validateTraveler(t, [{ id: 'x', code: '660.8-000.S.01' }]).errors).toEqual(['Sprievodka s kódom 660.8-000.S.01 už existuje.']);
+    expect(validateTraveler({ ...t, chapters: [{ ...t.chapters[0], rows: [{ ...added, activity: ' ' }] }] }, []).errors[0]).toMatch(/chýba text/);
+    expect(move([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
+    expect(move([1, 2, 3], 0, -1)).toEqual([1, 2, 3]);
   });
 });
