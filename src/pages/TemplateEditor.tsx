@@ -26,7 +26,8 @@ import {
 import { APPROVAL_LABEL } from '../lib/labels';
 import { requirePermission } from '../lib/session';
 import { parseProtocolCode } from '../lib/protocolCode';
-import { categoryRepo, DEFAULT_CATEGORIES, groupRepo, templateRepo } from '../repository';
+import { categoryRepo, DEFAULT_CATEGORIES, groupRepo, protocolRepo, templateRepo } from '../repository';
+import { needsNewVersion, nextVersion } from '../lib/templateVersion';
 import type {
   ApprovalMode,
   EvalRule,
@@ -40,6 +41,7 @@ import type {
   TableDef,
   Template,
   TemplateStatus,
+  TemplateVersion,
   WorkGroup,
 } from '../types';
 
@@ -524,7 +526,13 @@ function TableGroupEditor({
                         </label>
                       )
                     ) : (
-                      <input value={r.cells?.[c.id] || ''} onChange={(e) => patchRow(r.id, { cells: { ...r.cells, [c.id]: e.target.value } })} />
+                      // Viacriadkový text bunky (Enter = nový riadok, ako vo Worde)
+                      <textarea
+                        className="cellText"
+                        rows={Math.min(4, (r.cells?.[c.id] || '').split('\n').length)}
+                        value={r.cells?.[c.id] || ''}
+                        onChange={(e) => patchRow(r.id, { cells: { ...r.cells, [c.id]: e.target.value } })}
+                      />
                     )}
                   </td>
                 ))}
@@ -603,6 +611,90 @@ function blankTemplate(): Template {
   };
 }
 
+/** História verzií šablóny: súčasná + uložené predchádzajúce, s náhľadom a obnovením. */
+function VersionHistory({
+  templateId,
+  current,
+  preview,
+  restore,
+  close,
+}: {
+  templateId: string;
+  current: Template | undefined;
+  preview: (t: Template) => void;
+  restore: (v: TemplateVersion) => void;
+  close: () => void;
+}) {
+  const list = useAsync(() => templateRepo.versions(templateId), [templateId]);
+  const when = (x?: string) => (x ? new Date(x).toLocaleDateString('sk-SK') : '—');
+  // Dátum účinnosti je „RRRR-MM-DD“ (alebo text z importu) – zobraziť po slovensky.
+  const day = (x?: string) => (x && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x.split('-').reverse().map(Number).join('. ') : x || '');
+  return (
+    <div className="previewOverlay assignOverlay" role="dialog" aria-modal="true" aria-label="História verzií">
+      <div className="assignDialog versionDialog">
+        <h2>História verzií</h2>
+        <ErrorBox message={list.error} />
+        <table className="assignTable">
+          <thead>
+            <tr>
+              <th>Verzia</th>
+              <th>Uložil</th>
+              <th>Platila</th>
+              <th>Zmena</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {current && (
+              <tr>
+                <td>
+                  <b>{current.version}</b> <small className="catTag">súčasná</small>
+                </td>
+                <td>{current.updatedBy || '—'}</td>
+                <td>od {day(current.header.templateEffectiveDate) || when(current.updatedAt)}</td>
+                <td>{current.changeNote || '—'}</td>
+                <td />
+              </tr>
+            )}
+            {(list.data || []).map((v) => (
+              <tr key={v.id}>
+                <td>
+                  <b>{v.version}</b>
+                </td>
+                <td>{v.savedBy || '—'}</td>
+                <td>
+                  od {day(v.template.header?.templateEffectiveDate) || when(v.savedAt)} do {when(v.replacedAt)}
+                </td>
+                <td>{v.changeNote || '—'}</td>
+                <td className="rowActions">
+                  <button type="button" className="secondary small" onClick={() => preview(v.template)}>
+                    Náhľad
+                  </button>{' '}
+                  <button type="button" className="secondary small" onClick={() => restore(v)}>
+                    Obnoviť
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {!list.loading && !list.data?.length && (
+              <tr>
+                <td colSpan={5}>
+                  <small>Staršie verzie zatiaľ nie sú. História sa začne ukladať pri prvej zmene aktívneho protokolu.</small>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <div className="toolbar">
+          <button type="button" onClick={close}>
+            Zavrieť
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function TemplateEditor() {
   const { id } = useParams();
   const n = useNavigate();
@@ -613,6 +705,9 @@ export function TemplateEditor() {
   const catalog = useCatalog();
   const cats = useAsync(() => categoryRepo.list(), []);
   const [preview, setPreview] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [versionPreview, setVersionPreview] = useState<Template>();
+  const [restoredFrom, setRestoredFrom] = useState<string>();
   useEffect(() => {
     if (loaded.data) setT(loaded.data);
   }, [loaded.data]);
@@ -698,11 +793,35 @@ export function TemplateEditor() {
 
   const save = () =>
     action.run(async () => {
-      const prepared = prepare();
+      let prepared = prepare();
       const user = requirePermission('template.manage');
       const problems = validateTemplate(prepared);
       if (problems.length) throw new Error(problems.slice(0, 10).join('\n') + (problems.length > 10 ? `\n… a ďalších ${problems.length - 10}.` : ''));
-      await templateRepo.save(prepared, user.name);
+      const stored = id ? loaded.data : undefined;
+      // Zmena aktívneho protokolu = nová verzia (1, 2, 3…), povinná poznámka, platí odo dňa uloženia, stará do histórie.
+      if (stored && needsNewVersion(stored, prepared)) {
+        const version = nextVersion(stored.version);
+        const note = (
+          window.prompt(
+            `Ukladáte zmenu aktívneho protokolu – vznikne verzia ${version} (doterajšia ${stored.version} sa uloží do histórie).\n\nČo sa zmenilo? (povinné)`,
+            restoredFrom ? `Obnovená verzia ${restoredFrom}` : '',
+          ) || ''
+        ).trim();
+        if (!note) throw new Error('Bez poznámky k zmene sa nová verzia neuloží. Zmeny ostali v editore.');
+        prepared = { ...prepared, version, changeNote: note, header: { ...prepared.header, templateEffectiveDate: now().slice(0, 10) } };
+        const saved = await templateRepo.saveNewVersion(stored, prepared, user.name);
+        // Nezačaté protokoly v súpravách môžu prejsť na novú verziu (rozpracované ostávajú na starej).
+        const pending = await templateRepo.unstartedProtocols(saved.id);
+        if (
+          pending.length &&
+          window.confirm(
+            `${pending.length} nezačatých protokolov v súpravách používa staršiu verziu tohto protokolu.\n\nPrejsť na verziu ${version}? Pridelenie, čísla a výberová kontrola ostanú. Rozpracované a uzatvorené protokoly ostávajú na svojej verzii.`,
+          )
+        ) {
+          const moved = await protocolRepo.upgradeTemplate(pending, saved, user.name);
+          window.alert(`Na verziu ${version} prešlo ${moved} z ${pending.length} protokolov.`);
+        }
+      } else await templateRepo.save(prepared, user.name);
       n('/templates');
     });
 
@@ -1002,12 +1121,22 @@ export function TemplateEditor() {
     <Shell title="Editor protokolu">
       {wasActive && (
         <Notice>
-          Protokol je aktívny. Zmeny sa prejavia iba v novo vytvorených protokoloch – už existujúce protokoly majú uloženú pôvodnú verziu šablóny.
-          Pri podstatnej zmene zvýšte číslo verzie.
+          Protokol je aktívny. Uložením zmeny vznikne nová verzia {nextVersion(loaded.data?.version)} (poznámka k zmene je povinná),
+          doterajšia sa uloží do histórie. Rozpracované protokoly ostávajú na svojej verzii, nezačaté môžete pri uložení prepnúť na novú.
         </Notice>
       )}
       <ErrorBox message={action.error} onClose={() => action.setError('')} />
+      {restoredFrom && (
+        <Notice>
+          V editore je obsah verzie {restoredFrom} z histórie. Uložením vznikne nová verzia s týmto obsahom; Zrušiť = bez zmeny.
+        </Notice>
+      )}
       <div className="toolbar previewToolbar">
+        {id && (
+          <button type="button" className="secondary" onClick={() => setHistoryOpen(true)}>
+            História verzií
+          </button>
+        )}
         <button type="button" className="secondary" onClick={() => setPreview(true)}>
           Náhľad protokolu
         </button>
@@ -1055,9 +1184,10 @@ export function TemplateEditor() {
             {t.vehicleSeries && !['ALL', 'UNIT', ...catalog.vehicleTypes.map((x) => x.code)].includes(t.vehicleSeries) && <option>{t.vehicleSeries}</option>}
           </select>
         </label>
-        <label>
+        <label title="Verzia sa zvyšuje automaticky pri uložení zmeny aktívneho protokolu">
           Verzia
-          <input value={t.version} onChange={(e) => setT({ ...t, version: e.target.value })} />
+          <input value={t.version} readOnly className="readOnly" />
+          {t.changeNote && <small>Zmena: {t.changeNote}</small>}
         </label>
         <label>
           Dátum účinnosti
@@ -1303,6 +1433,23 @@ export function TemplateEditor() {
         onAdd={(name) => setT(addChapter(t, name))}
       />
       {preview && <TemplatePreview template={prepare()} groups={groups.data || []} close={() => setPreview(false)} />}
+      {versionPreview && <TemplatePreview template={versionPreview} groups={groups.data || []} close={() => setVersionPreview(undefined)} />}
+      {historyOpen && id && (
+        <VersionHistory
+          templateId={id}
+          current={loaded.data}
+          preview={(x) => setVersionPreview(x)}
+          restore={(v) => {
+            if (!window.confirm(`Načítať do editora obsah verzie ${v.version}? Neuložené zmeny v editore sa stratia.`)) return;
+            const cur = loaded.data!;
+            // Obsah zo starej verzie, identita a stav súčasnej šablóny.
+            setT({ ...v.template, id: cur.id, status: cur.status, version: cur.version, changeNote: cur.changeNote, updatedAt: cur.updatedAt });
+            setRestoredFrom(v.version);
+            setHistoryOpen(false);
+          }}
+          close={() => setHistoryOpen(false)}
+        />
+      )}
       <div className="sticky">
         <button type="button" className="secondary" onClick={() => n('/templates')}>
           Zrušiť

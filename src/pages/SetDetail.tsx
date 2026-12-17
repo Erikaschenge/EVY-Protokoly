@@ -8,13 +8,14 @@ import { inMyGroups } from '../lib/permissions';
 import { progressByVehicle, readiness } from '../lib/readiness';
 import { requirePermission, useCan, useSession } from '../lib/session';
 import { ProgressCounts, ReadinessPanel } from './Readiness';
-import { categoryRepo, DEFAULT_CATEGORIES, findingRepo, newProtocol, protocolRepo, templateRepo, trainsetRepo, vehicleNumbers } from '../repository';
+import { categoryRepo, DEFAULT_CATEGORIES, findingRepo, newProtocol, protocolRepo, templateRepo, trainsetRepo, travelerTemplateRepo, vehicleNumbers } from '../repository';
+import { unitTravelers, vehicleTravelers } from '../lib/traveler';
 import { AssignDialog } from '../components/AssignDialog';
-import { isAssignedTo, nokBlocks, protocolGroups, unassignedGroups } from '../lib/protocolLogic';
+import { canDeleteProtocol, isAssignedTo, nokBlocks, protocolGroups, summarize, unassignedGroups } from '../lib/protocolLogic';
 import { fitsUnit } from '../lib/protocolCode';
 import { getCatalog } from '../lib/catalog';
 import { autoProtocols } from '../lib/autoPackage';
-import type { ProtocolSummary, Template, Trainset, TrainsetMeta, VehicleIdentity } from '../types';
+import type { ProtocolSummary, Template, Trainset, TrainsetMeta, TravelerTemplate, VehicleIdentity } from '../types';
 import { SetProgress } from './Dashboard';
 import { validateSet } from './NewSet';
 
@@ -124,11 +125,27 @@ const metaOf = (s: Trainset): TrainsetMeta => ({
   vehicles: s.vehicles,
 });
 
+/** Tlačidlá sprievodiek opravy (vozidla alebo jednotky). */
+function TravelerButtons({ list, open }: { list: TravelerTemplate[]; open: (t: TravelerTemplate) => void }) {
+  if (!list.length) return null;
+  return (
+    <div className="travelerButtons">
+      {list.map((t) => (
+        <button key={t.id} type="button" className="secondary small" onClick={() => open(t)} title={t.name}>
+          {t.name} <small>{t.code}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function SetDetail() {
   const { id = '' } = useParams();
   const n = useNavigate();
   const set = useAsync(() => trainsetRepo.get(id), [id]);
   const templates = useAsync(() => templateRepo.list(), []);
+  // Bez pravidiel v0.12 (travelerTemplates) sa sprievodky len nezobrazia – súprava funguje ďalej.
+  const travelers = useAsync(() => travelerTemplateRepo.list().catch(() => []), []);
   const action = useAction();
   const [vehicleId, setVehicleId] = useState('unit');
   const [templateId, setTemplateId] = useState('');
@@ -137,6 +154,8 @@ export function SetDetail() {
   const [assigning, setAssigning] = useState<ProtocolSummary[]>();
   const cats = useAsync(() => categoryRepo.list(), []);
   const [draft, setDraft] = useState<TrainsetMeta>();
+  // Vozidlá pridané ručne („Iné“) majú polia Označenie a Druh, aj keď sa označenie zhoduje s číselníkom.
+  const [manualIds, setManualIds] = useState<string[]>([]);
   const can = useCan();
   const me = useSession();
   const showReadiness = can('readiness.view');
@@ -258,6 +277,32 @@ export function SetDetail() {
       set.reload();
     });
 
+  /** Hromadné odstránenie vybraných protokolov – majster len nezačaté protokoly svojej skupiny, ostatné sa preskočia. */
+  const removeChosen = () =>
+    action.run(async () => {
+      const ok = chosen.filter((p) => canDeleteProtocol(me, p));
+      const skipped = chosen.filter((p) => !ok.includes(p));
+      if (!ok.length) throw new Error('Medzi vybranými nie je protokol, ktorý môžete odstrániť (len nezačaté protokoly svojej skupiny).');
+      const list = ok.slice(0, 10).map((p) => `• ${labelOf(p)}`).join('\n');
+      const more = ok.length > 10 ? `\n… a ďalších ${ok.length - 10}` : '';
+      const skip = skipped.length ? `\n\nPreskočí sa ${skipped.length} (začaté, uzatvorené alebo inej skupiny).` : '';
+      const assigned = ok.filter((p) => p.assignees?.length).length;
+      const assignedNote = assigned ? `\n${assigned} z nich je už pridelených pracovníkom.` : '';
+      if (!window.confirm(`Odstrániť ${ok.length} protokolov zo súpravy?\n\n${list}${more}${assignedNote}${skip}\n\nOperáciu nemožno vrátiť späť.`)) return;
+      let removed = 0;
+      for (const summary of ok) {
+        const p = await protocolRepo.get(s.id, summary.id);
+        if (!p) continue;
+        // Kontrola podľa aktuálneho stavu (medzitým ho mohol niekto začať vypĺňať).
+        if (!canDeleteProtocol(me, summarize(p))) continue;
+        await protocolRepo.remove(p);
+        removed++;
+      }
+      setSelected(new Set());
+      set.reload();
+      if (removed < ok.length) throw new Error(`Odstránené: ${removed} z ${ok.length}. Ostatné medzitým niekto začal vypĺňať.`);
+    });
+
   const removeOrphan = (summary: ProtocolSummary) =>
     action.run(async () => {
       requirePermission('protocol.delete');
@@ -319,15 +364,19 @@ export function SetDetail() {
 
   const patchVehicle = (vid: string, patch: Partial<VehicleIdentity>) =>
     draft && setDraft({ ...draft, vehicles: draft.vehicles.map((v) => (v.id === vid ? { ...v, ...patch } : v)) });
+  const catalogType = (v: { id: string; roleCode: string }) =>
+    !manualIds.includes(v.id) && !!v.roleCode && getCatalog().vehicleTypes.some((t) => t.code === v.roleCode);
   /** Pridá vozidlo typu z číselníka (prázdne označenie = vyplní sa ručne). */
   const addVehicle = (code: string) => {
     const base = draft || metaOf(s);
     const type = getCatalog().vehicleTypes.find((x) => x.code === code);
+    const id = uid();
+    if (!code) setManualIds((x) => [...x, id]);
     setDraft({
       ...base,
       vehicles: [
         ...base.vehicles,
-        { id: uid(), roleCode: code, label: code || 'Nové vozidlo', vehicleType: type?.name || '', series: code || s.series, serialNumber: '', uic: '' },
+        { id, roleCode: code, label: code || 'Nové vozidlo', vehicleType: type?.name || '', series: code || s.series, serialNumber: '', uic: '' },
       ],
     });
   };
@@ -508,7 +557,7 @@ export function SetDetail() {
           <span>
             {chosen.length
               ? `Vybrané protokoly: ${chosen.length}`
-              : 'Protokoly na pridelenie pracovníkom označte zaškrtnutím (číslo protokolu a hlásenia sa zadá pri pridelení).'}
+              : 'Protokoly na pridelenie pracovníkom alebo na odstránenie označte zaškrtnutím.'}
           </span>
           {chosen.length > 0 && (
             <>
@@ -517,6 +566,9 @@ export function SetDetail() {
               </button>
               <button type="button" onClick={() => setAssigning(chosen)}>
                 Prideliť vybrané ({chosen.length})
+              </button>
+              <button type="button" className="danger" disabled={action.busy} onClick={removeChosen}>
+                Odstrániť vybrané ({chosen.length})
               </button>
             </>
           )}
@@ -532,22 +584,27 @@ export function SetDetail() {
           <section key={v.id}>
             {draft ? (
               <>
-                <label>
-                  Pozícia / označenie
-                  <input value={v.roleCode} onChange={(e) => patchVehicle(v.id, { roleCode: e.target.value })} />
-                </label>
-                <label>
-                  Názov vozidla
-                  <input value={v.label} onChange={(e) => patchVehicle(v.id, { label: e.target.value })} />
-                </label>
-                <label>
-                  Druh vozidla
-                  <input value={v.vehicleType} onChange={(e) => patchVehicle(v.id, { vehicleType: e.target.value })} />
-                </label>
-                <label>
-                  Rad
-                  <input value={v.series} onChange={(e) => patchVehicle(v.id, { series: e.target.value })} />
-                </label>
+                {/* Vozidlo z číselníka: označenie a druh sú dané typom; ručne len vozidlo mimo číselníka. */}
+                {catalogType(v) ? (
+                  <h3>
+                    {v.roleCode}
+                    {v.vehicleType && <small> • {v.vehicleType}</small>}
+                  </h3>
+                ) : (
+                  <>
+                    <label>
+                      Označenie
+                      <input
+                        value={v.roleCode}
+                        onChange={(e) => patchVehicle(v.id, { roleCode: e.target.value, label: e.target.value, series: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Druh vozidla
+                      <input value={v.vehicleType} onChange={(e) => patchVehicle(v.id, { vehicleType: e.target.value })} />
+                    </label>
+                  </>
+                )}
                 <label>
                   Výrobné číslo
                   <input value={v.serialNumber} onChange={(e) => patchVehicle(v.id, { serialNumber: e.target.value })} />
@@ -566,16 +623,15 @@ export function SetDetail() {
                 </label>
                 <button
                   type="button"
-                  className="danger"
-                  onClick={() => setDraft({ ...draft, vehicles: draft.vehicles.filter((x) => x.id !== v.id) })}
+                  className="danger small"
+                  onClick={() => {
+                    const n = allProtocols.filter((p) => p.vehicleId === v.id).length;
+                    if (n && !window.confirm(`Odstrániť vozidlo ${v.roleCode || v.label}? Po uložení zmien sa odstráni aj ${n} jeho protokolov.`)) return;
+                    setDraft({ ...draft, vehicles: draft.vehicles.filter((x) => x.id !== v.id) });
+                  }}
                 >
                   Odstrániť vozidlo
                 </button>
-                {allProtocols.some((p) => p.vehicleId === v.id) && (
-                  <small className="warn">
-                    Pri odstránení vozidla sa po uložení odstráni aj {allProtocols.filter((p) => p.vehicleId === v.id).length} jeho protokolov.
-                  </small>
-                )}
               </>
             ) : (
               <>
@@ -599,6 +655,7 @@ export function SetDetail() {
                   ) : null}
                 </p>
                 {progress.find((x) => x.vehicleId === v.id) && <ProgressCounts p={progress.find((x) => x.vehicleId === v.id)!} />}
+                <TravelerButtons list={vehicleTravelers(travelers.data || [], v.roleCode)} open={(t) => n(`/sets/${s.id}/traveler/${t.id}/${v.id}`)} />
                 <ProtocolList items={byVehicle(v.id)} {...listProps} />
               </>
             )}
@@ -607,6 +664,7 @@ export function SetDetail() {
       </div>
       {draft && <Notice>Nové alebo upravené vozidlá sa uložia až tlačidlom „Uložiť zmeny“.</Notice>}
       <h2>Protokoly celej jednotky</h2>
+      <TravelerButtons list={unitTravelers(travelers.data || [], s)} open={(t) => n(`/sets/${s.id}/traveler/${t.id}/unit`)} />
       <ProtocolList items={unit} {...listProps} />
       {assigning && (
         <AssignDialog

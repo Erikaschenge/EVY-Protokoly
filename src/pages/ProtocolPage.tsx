@@ -13,6 +13,7 @@ import { uid } from '../lib/ids';
 import { APPROVAL_LABEL } from '../lib/labels';
 import { inMyGroups, seesAllGroups } from '../lib/permissions';
 import {
+  canDeleteProtocol,
   effectiveApproval,
   fieldGroup,
   fieldsFor,
@@ -52,6 +53,7 @@ const HISTORY_LABEL: Record<string, string> = {
   spot_checked: 'Výberová kontrola vykonaná',
   assigned: 'Pridelený pracovníkom',
   repeated: 'Opakovaná skúška',
+  upgraded: 'Prechod na novú verziu šablóny',
 };
 
 function useProtocol(sid: string, pid: string) {
@@ -334,7 +336,8 @@ export function ProtocolPage() {
 
   const removeProtocol = () =>
     action.run(async () => {
-      requirePermission('protocol.delete');
+      if (!canDeleteProtocol(me, { status: p.status, groupId: t.groupId, groupIds: protocolGroups(t) }))
+        throw new Error('Odstrániť môžete len nezačatý protokol svojej skupiny.');
       const closedNote = closed ? ' Protokol je UZATVORENÝ.' : '';
       if (!window.confirm(`Naozaj odstrániť protokol ${p.protocolNumber || t.name} vrátane fotografií?${closedNote} Táto operácia sa nedá vrátiť späť.`))
         return;
@@ -475,7 +478,7 @@ export function ProtocolPage() {
       )}
       {closed && (
         <div className="lockedBanner">
-          {p.approvedBy ? 'Protokol schválil kontrolór TK' : 'Protokol je uzatvorený'}
+          {p.approvedBy ? (byForeman ? 'Protokol potvrdil majster' : 'Protokol schválil kontrolór TK') : 'Protokol je uzatvorený'}
           {p.closedBy ? ` (${p.closedBy}` : ''}
           {p.closedAt ? `, ${new Date(p.closedAt).toLocaleString('sk-SK')})` : p.closedBy ? ')' : ''}. Údaje nemožno meniť.
           {can('protocol.reopen') && (
@@ -638,7 +641,7 @@ export function ProtocolPage() {
         <button type="button" className="secondary" onClick={() => n(`/sets/${s.id}/protocol/${p.id}/print`)}>
           Náhľad tlače
         </button>
-        {can('protocol.delete') && (
+        {canDeleteProtocol(me, { status: p.status, groupId: t.groupId, groupIds: protocolGroups(t) }) && (
           <button type="button" className="danger" onClick={removeProtocol} disabled={action.busy}>
             Odstrániť protokol
           </button>

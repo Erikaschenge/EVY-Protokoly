@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Shell } from '../components/Shell';
 import { ErrorBox, Notice } from '../components/ui';
+import { useSession } from '../lib/session';
 import { useTasks } from '../lib/taskStore';
 import { TASK_SECTION, type TaskKind } from '../lib/tasks';
 
@@ -20,6 +21,7 @@ function readState(): Record<string, boolean> {
 
 export function TasksPage() {
   const { tasks, loading, error, reload } = useTasks();
+  const me = useSession();
   const [query, setQuery] = useState('');
   // Ktoré sekcie má používateľ rozbalené/zbalené (zapamätá sa v prehliadači).
   const [open, setOpen] = useState<Record<string, boolean>>(readState);
@@ -38,6 +40,15 @@ export function TasksPage() {
     return words.every((w) => text.includes(w));
   };
   const found = words.length ? tasks.filter(matches) : tasks;
+  if (me?.role === 'admin')
+    return (
+      <Shell title="Moje úlohy">
+        <Notice>
+          Administrátor nemá úlohy z procesu (pridelenie, vypĺňanie, schvaľovanie, chyby). Protokoly a chyby môžete otvoriť a upraviť
+          cez Súpravy a Evidenciu chýb.
+        </Notice>
+      </Shell>
+    );
   return (
     <Shell title="Moje úlohy">
       <div className="taskTools">

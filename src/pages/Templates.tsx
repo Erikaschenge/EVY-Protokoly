@@ -10,6 +10,7 @@ import { parseProtocolCode } from '../lib/protocolCode';
 import { validateTemplate } from '../lib/protocolLogic';
 import { categoryApprover, categoryRepo, DEFAULT_CATEGORIES, groupRepo, packageRepo, templateRepo } from '../repository';
 import { importProtocolWorkbook } from '../services/protocolImport';
+import { isTravelerWorkbook } from '../services/travelerImport';
 import type { ProtocolCategory, Template } from '../types';
 
 /** Správa kategórií protokolov (Vstupný, Výstupný, Oprava…). */
@@ -116,6 +117,10 @@ export function TemplateList() {
         for (const [i, file] of files.entries()) {
           setImportMessage(`Importujem ${i + 1}/${files.length}: ${file.name}…`);
           try {
+            if (await isTravelerWorkbook(file)) {
+              failed.push(`${file.name}: je to import sprievodky – importujte ho v časti „Sprievodky opráv“.`);
+              continue;
+            }
             const { template, warnings } = await importProtocolWorkbook(file, groups);
             if (codes.has(template.code)) {
               if (duplicates === 'ask') {
@@ -265,6 +270,9 @@ export function TemplateList() {
         </button>
         <button type="button" className="secondary" onClick={() => inputRef.current?.click()} disabled={action.busy}>
           Importovať z Excelu (aj viac naraz)
+        </button>
+        <button type="button" className="secondary" onClick={() => n('/travelers')}>
+          Sprievodky opráv
         </button>
         {selected && (
           <>

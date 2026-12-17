@@ -52,7 +52,7 @@ function GenericTable({ fields, t, p, start, pn }: { fields: FieldDef[]; t: Temp
           return (
             <tr key={f.id} className={a?.result === 'NOK' ? 'nokRow' : ''}>
               <td>{f.displayNumber || start + i + 1}</td>
-              <td>{f.label}</td>
+              <td className="preserveLines">{f.label}</td>
               {showRule && <td>{ruleText(f).replace(/^Predpis: /, '')}</td>}
               {showValue && <td>{f.type === 'ok_nok' ? '' : displayValue(f, a)}</td>}
               {showResult && (
@@ -102,7 +102,7 @@ function PrintTable({ table, rows, p, t, pn }: { table: TableDef | undefined; ro
           return (
             <tr key={f.id} className={a?.result === 'NOK' ? 'nokRow' : ''}>
               {table.columns.map((c) => (
-                <td key={c.id} className={isInputColumn(c) ? 'resultCell' : ''}>
+                <td key={c.id} className={isInputColumn(c) ? 'resultCell' : 'fixedCell'}>
                   {c.kind === 'fixed' && (f.cells?.[c.id] || '')}
                   {c.kind === 'image' &&
                     (f.referenceImages?.[0] ? <img className="pictogram" src={f.referenceImages[0].dataUrl} alt={c.label} /> : f.cells?.[c.id] || '')}
