@@ -655,7 +655,9 @@ export function SetDetail() {
                   ) : null}
                 </p>
                 {progress.find((x) => x.vehicleId === v.id) && <ProgressCounts p={progress.find((x) => x.vehicleId === v.id)!} />}
-                <TravelerButtons list={vehicleTravelers(travelers.data || [], v.roleCode)} open={(t) => n(`/sets/${s.id}/traveler/${t.id}/${v.id}`)} />
+                {can('traveler.view') && (
+                  <TravelerButtons list={vehicleTravelers(travelers.data || [], v.roleCode)} open={(t) => n(`/sets/${s.id}/traveler/${t.id}/${v.id}`)} />
+                )}
                 <ProtocolList items={byVehicle(v.id)} {...listProps} />
               </>
             )}
@@ -664,7 +666,7 @@ export function SetDetail() {
       </div>
       {draft && <Notice>Nové alebo upravené vozidlá sa uložia až tlačidlom „Uložiť zmeny“.</Notice>}
       <h2>Protokoly celej jednotky</h2>
-      <TravelerButtons list={unitTravelers(travelers.data || [], s)} open={(t) => n(`/sets/${s.id}/traveler/${t.id}/unit`)} />
+      {can('traveler.view') && <TravelerButtons list={unitTravelers(travelers.data || [], s)} open={(t) => n(`/sets/${s.id}/traveler/${t.id}/unit`)} />}
       <ProtocolList items={unit} {...listProps} />
       {assigning && (
         <AssignDialog

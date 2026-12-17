@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RequirePermission } from '../components/Guard';
 import { Shell } from '../components/Shell';
 import { ErrorBox, Notice } from '../components/ui';
@@ -7,6 +7,7 @@ import { now, uid } from '../lib/ids';
 import { PERMISSION_LABEL, ROLE_LABEL, ROLE_PERMISSIONS, ROLES, type Permission } from '../lib/permissions';
 import { hashPin, requirePermission, signIn, useSession } from '../lib/session';
 import { isFindingDone } from '../lib/labels';
+import { DEFAULT_TRAVELER_RIGHTS, TRAVELER_RIGHTS } from '../lib/traveler';
 import { findingRepo, groupRepo, userRepo } from '../repository';
 import type { AppUser, Role, WorkGroup } from '../types';
 
@@ -31,6 +32,19 @@ function PermissionMatrix() {
                 {ROLES.map((r) => (
                   <td key={r} className="resultCell">
                     {ROLE_PERMISSIONS[r].includes(p) ? '✓' : ''}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            <tr>
+              <th colSpan={ROLES.length + 1}>Sprievodka opravy – predvolene potvrdzuje (admin môže zmeniť pri používateľovi)</th>
+            </tr>
+            {TRAVELER_RIGHTS.map((x) => (
+              <tr key={x.key}>
+                <td>{x.label}</td>
+                {ROLES.map((r) => (
+                  <td key={r} className="resultCell">
+                    {DEFAULT_TRAVELER_RIGHTS[r].includes(x.key) ? '✓' : ''}
                   </td>
                 ))}
               </tr>
@@ -63,6 +77,56 @@ function GroupChecks({ groups, value, onChange }: { groups: WorkGroup[]; value: 
   );
 }
 
+/** Čo smie používateľ potvrdzovať v sprievodke – predvolené podľa role, alebo vlastné nastavenie admina. */
+function TravelerRights({ role, value, onChange }: { role: Role; value: string[] | undefined; onChange: (v: string[] | undefined) => void }) {
+  const keys = TRAVELER_RIGHTS.map((r) => r.key);
+  const custom = value !== undefined;
+  const current = value ?? DEFAULT_TRAVELER_RIGHTS[role] ?? [];
+  const extra = current.filter((x) => !keys.includes(x)).join(', ');
+  const [text, setText] = useState(extra);
+  useEffect(() => setText(extra), [extra]);
+  if (role === 'admin' || !ROLE_PERMISSIONS[role]?.includes('traveler.view')) return null;
+  const toggle = (k: string, on: boolean) => onChange(on ? [...current, k] : current.filter((x) => x !== k));
+  const commitExtra = () =>
+    onChange([
+      ...current.filter((x) => keys.includes(x)),
+      ...text
+        .split(/[,;]/)
+        .map((x) => x.trim())
+        .filter(Boolean),
+    ]);
+  const short = (k: string) => (k === 'GROUPS' ? 'všetky skupiny' : k === 'OTHER' ? 'iné útvary' : k === 'EXT' ? 'záznamy mimo aplikácie' : k);
+  const summary = current.length ? current.map(short).join(', ') : 'len náhľad';
+  return (
+    <details className="travelerRightsBox">
+      <summary>
+        Sprievodka opravy – potvrdzuje: <b>{custom ? summary : `podľa role (${summary})`}</b>
+      </summary>
+    <fieldset className="groupChecks travelerRights">
+      <label className="check">
+        <input type="checkbox" checked={!custom} onChange={(e) => onChange(e.target.checked ? undefined : [...(DEFAULT_TRAVELER_RIGHTS[role] || [])])} />
+        podľa role (predvolené)
+      </label>
+      {TRAVELER_RIGHTS.map((r) => (
+        <label className="check" key={r.key}>
+          <input type="checkbox" disabled={!custom} checked={current.includes(r.key)} onChange={(e) => toggle(r.key, e.target.checked)} />
+          {r.label}
+        </label>
+      ))}
+      <label className="travelerExtra">
+        Ďalšie označenia zo stĺpcov Vykonal / Kontroloval <small>(napr. 1600, EAE – oddelené čiarkou)</small>
+        <input disabled={!custom} value={text} onChange={(e) => setText(e.target.value)} onBlur={commitExtra} />
+      </label>
+      <small>
+        {role === 'foreman' || role === 'head_foreman' ? 'Riadky vlastných pracovných skupín potvrdzuje majster vždy. ' : ''}
+        {role === 'tpv' ? 'TPV má sprievodku predvolene len na náhľad. ' : ''}
+        Pracovník sprievodku neotvára.
+      </small>
+    </fieldset>
+    </details>
+  );
+}
+
 function UserRow({
   user,
   onSave,
@@ -86,7 +150,8 @@ function UserRow({
     draft.role !== user.role ||
     draft.active !== user.active ||
     pin !== '' ||
-    (draft.groupIds || []).join() !== (user.groupIds || []).join();
+    (draft.groupIds || []).join() !== (user.groupIds || []).join() ||
+    JSON.stringify(draft.travelerRights ?? null) !== JSON.stringify(user.travelerRights ?? null);
   return (
     <div className={`userRow${draft.active ? '' : ' inactive'}`}>
       <label>
@@ -116,6 +181,7 @@ function UserRow({
         Aktívny
       </label>
       <GroupChecks groups={groups} value={draft.groupIds || []} onChange={(groupIds) => setDraft({ ...draft, groupIds })} />
+      <TravelerRights role={draft.role} value={draft.travelerRights} onChange={(travelerRights) => setDraft({ ...draft, travelerRights })} />
       <div className="userActions">
         {canRemove && (
           <button type="button" className="danger small" onClick={() => void onRemove(user)}>

@@ -220,7 +220,7 @@ function rowHints(r: TravelerRow, known: Set<string>): string[] {
   const out: string[] = [];
   i.protocolCodes.forEach((c) => out.push(`protokol ${c}`));
   if (i.externalRecord) out.push(`mimo aplikácie: ${i.externalRecord}`);
-  if (i.valueLabel) out.push(`zapíše sa „${i.valueLabel}“`);
+  if (i.valueLabel) out.push(`vpisuje sa „${i.valueLabel}“`);
   if (i.decision) out.push(i.condition ? `podmienka ${i.condition}` : 'PP – rozhodne majster');
   if (i.holdPoint) out.push('zádržný bod');
   if (i.checks.length) out.push(`povinná kontrola: ${i.checks.flatMap((s) => s.who).join(', ')}`);
@@ -331,6 +331,14 @@ const ChapterEditor = memo(function ChapterEditor({ chapter: c, index, count, op
                       <>
                         <td>
                           <textarea rows={lines(r.record)} value={r.record} onChange={(e) => patchRow(r.id, { record: e.target.value })} placeholder="kód protokolu, formulár alebo -" aria-label="Záznam číslo" />
+                          <label className="check travInputCheck" title="V sprievodke bude pri riadku pole na vpísanie údaju; text v Zázname je jeho názov (napr. Predný č.)">
+                            <input
+                              type="checkbox"
+                              checked={!!rowInfo(r, known).valueLabel}
+                              onChange={(e) => patchRow(r.id, { input: e.target.checked })}
+                            />
+                            vpisuje sa údaj
+                          </label>
                         </td>
                         <td>
                           <textarea rows={lines(r.executor)} value={r.executor} onChange={(e) => patchRow(r.id, { executor: e.target.value })} placeholder="100%, 2312" aria-label="Vykonal" />

@@ -9,6 +9,8 @@ import { requireUser, useSession } from '../lib/session';
 import {
   canCheckSlot,
   canDecide,
+  canViewTraveler,
+  canEditValue,
   canSignSlot,
   canUndo,
   isComplete,
@@ -20,6 +22,7 @@ import {
   ROW_STATUS_LABEL,
   rowInfo,
   rowStatus,
+  rowValue,
   tokenLabel,
   travelerDocId,
   travelerProgress,
@@ -104,6 +107,7 @@ export function TravelerPage() {
   const { base, ctx, docId, vehicleId, liveError, loading, missing } = useTraveler(sid, tid, vid);
   const [filter, setFilter] = useState<'all' | 'open' | 'mine'>('all');
   const analyzed = useMemo(() => (ctx ? analyze(ctx) : []), [ctx]);
+  if (me && !canViewTraveler(me)) return <Shell title="Sprievodka"><Notice>Sprievodka opravy je prístupná majstrom, hlavnému majstrovi, projektovému manažérovi, kontrolórovi TK a TPV (náhľad).</Notice></Shell>;
   if (loading) return <Shell title="Sprievodka">Načítavam…</Shell>;
   if (base.error) return <Shell title="Sprievodka"><ErrorBox message={base.error} /></Shell>;
   if (missing || !ctx) return <NotFound what="Sprievodka" />;
@@ -126,6 +130,7 @@ export function TravelerPage() {
   const sign = (user: AppUser, note?: string): TravelerSign => ({ name: user.name, personalNumber: user.personalNumber, at: now(), userId: user.id, note });
   const clean = (st: TravelerRowState): TravelerRowState | null => {
     const out: TravelerRowState = { ...st };
+    for (const k of Object.keys(out) as (keyof TravelerRowState)[]) if (out[k] === undefined) delete out[k];
     if (out.done && !Object.keys(out.done).length) delete out.done;
     if (out.checked && !Object.keys(out.checked).length) delete out.checked;
     if (!out.decision) delete out.decidedBy;
@@ -135,13 +140,12 @@ export function TravelerPage() {
   const doSign = (info: RowInfo, state: TravelerRowState | undefined, slot: Slot) => {
     const user = me;
     if (!user) return;
-    let note: string | undefined;
-    if (info.valueLabel) {
-      const v = window.prompt(`${info.row.number} ${info.row.activity.split('\n')[0]}\n\n${info.valueLabel} (zapíše sa do sprievodky):`, '');
-      if (v === null) return;
-      note = v.trim() || undefined;
-    }
-    write(info.row.id, { ...state, done: { ...state?.done, [slot.key]: sign(user, note) } });
+    if (info.valueLabel && !rowValue(state) && !window.confirm(`${info.valueLabel} nie je vpísané. Potvrdiť riadok ${info.row.number} aj tak?`)) return;
+    write(info.row.id, { ...state, done: { ...state?.done, [slot.key]: sign(user) } });
+  };
+  const saveValue = (info: RowInfo, state: TravelerRowState | undefined, text: string) => {
+    if (!me) return;
+    write(info.row.id, clean({ ...state, value: text ? { text, by: sign(me) } : undefined }));
   };
   const doCheck = (info: RowInfo, state: TravelerRowState | undefined, slot: Slot) => {
     if (!me) return;
@@ -260,7 +264,12 @@ export function TravelerPage() {
                           )}
                         </td>
                         <td>
-                          <RecordCell r={r} sid={s.id} />
+                          <RecordCell
+                            r={r}
+                            sid={s.id}
+                            canEdit={canEditValue(me, info, state, groups)}
+                            onValue={(text) => saveValue(info, state, text)}
+                          />
                         </td>
                         <td>
                           {info.manual ? (
@@ -331,14 +340,14 @@ export function TravelerPage() {
       })}
       <p className="muted small">
         Riadok s kódom protokolu, ktorý je v aplikácii, preberá stav z protokolu (pridáva sa cez kategórie ako doteraz). Ostatné riadky sa potvrdzujú tu:
-        skupina zo stĺpca Vykonal (2300 = ktorýkoľvek majster, PMR = projektový manažér, 2600 = kontrolór TK, KOO a iné útvary = hlavný majster).
-        Povinná je len 100 % kontrola; kontrolu nemôže podpísať ten, kto činnosť vykonal.
+        riadky skupiny potvrdzuje majster skupiny, ostatné označenia (2300, PMR, 2600, KOO, iné útvary, záznamy mimo aplikácie) ten, komu ich admin
+        povolil pri používateľovi. Povinná je len 100 % kontrola; kontrolu nemôže podpísať ten, kto činnosť vykonal.
       </p>
     </Shell>
   );
 }
 
-function RecordCell({ r, sid }: { r: Analyzed[number]['rows'][number]; sid: string }) {
+function RecordCell({ r, sid, canEdit, onValue }: { r: Analyzed[number]['rows'][number]; sid: string; canEdit: boolean; onValue: (text: string) => void }) {
   const { info, state } = r;
   const items: ReactNode[] = info.protocolCodes.map((code) => {
     const list = r.protocolsFor(code);
@@ -366,12 +375,33 @@ function RecordCell({ r, sid }: { r: Analyzed[number]['rows'][number]; sid: stri
           {info.externalRecord} <small>mimo aplikácie</small>
         </div>
       )}
-      {info.valueLabel && (
-        <div>
-          {info.valueLabel} <b>{Object.values(state?.done || {}).map((x) => x.note).filter(Boolean).join(', ')}</b>
-        </div>
-      )}
+      {info.valueLabel && <ValueInput label={info.valueLabel} value={rowValue(state)} by={state?.value?.by} canEdit={canEdit} onSave={onValue} />}
     </>
+  );
+}
+
+/** Vpisovacie pole (napr. „Predný č.“) – uloží sa po opustení poľa alebo Enter. */
+function ValueInput({ label, value, by, canEdit, onSave }: { label: string; value: string; by?: TravelerSign; canEdit: boolean; onSave: (text: string) => void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const who = by ? `Vpísal ${signText(by)}` : undefined;
+  if (!canEdit)
+    return (
+      <div className="travValue" title={who}>
+        <span>{label}</span> <b>{value || '—'}</b>
+      </div>
+    );
+  return (
+    <label className="travValue" title={who}>
+      <span>{label}</span>
+      <input
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => v.trim() !== value && onSave(v.trim())}
+        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+        placeholder="vpíšte"
+      />
+    </label>
   );
 }
 
@@ -437,8 +467,10 @@ function SlotList({
 export function TravelerPrint() {
   const { sid = '', tid = '', vid = 'unit' } = useParams();
   const n = useNavigate();
+  const me = useSession();
   const { base, ctx, loading, missing } = useTraveler(sid, tid, vid);
   const analyzed = useMemo(() => (ctx ? analyze(ctx) : []), [ctx]);
+  if (me && !canViewTraveler(me)) return <Notice>Sprievodka opravy je prístupná majstrom, hlavnému majstrovi, projektovému manažérovi, kontrolórovi TK a TPV (náhľad).</Notice>;
   if (loading) return <Notice>Pripravujem tlač…</Notice>;
   if (base.error) return <ErrorBox message={base.error} />;
   if (missing || !ctx) return <NotFound what="Sprievodka" />;
@@ -570,7 +602,7 @@ export function TravelerPrint() {
                   </td>
                   <td className="preserveLines">
                     {r.info.row.record}
-                    {r.info.valueLabel && r.state?.done ? ` ${Object.values(r.state.done).map((x) => x.note).filter(Boolean).join(', ')}` : ''}
+                    {r.info.valueLabel && rowValue(r.state) ? ` ${rowValue(r.state)}` : ''}
                   </td>
                   <td>
                     <small className="preserveLines travReq">{r.info.row.executor}</small>
